@@ -142,9 +142,13 @@ worktree: a shell in it, or its diff in your diff tool; `o` opens the PR
 itself on github.com, and works on a row whose review has not run yet — all
 three are configurable via
 [`openers`](docs/configuration.md#openers). `x` dismisses an entry and
-removes its worktree (and stops its agent); `K` kills a running review before
-it burns more tokens, or stops and clears the row's agent. A new run on a row
-stops a done agent and leaves a busy one running, no longer shown on the row.
+removes its worktree, stopping its agent if it is done. An agent that is
+working, needs you, or has you attached is never cut off: the row stays until
+it stops — every poll checks — and is cleaned up then. A merged or closed PR
+ends its row the same way. `K` kills a running review before it burns more
+tokens, or stops and clears the row's agent, busy or not; on a row waiting for
+its agent, that also finishes the cleanup. A new run on a row stops a done
+agent and leaves a busy one running, no longer shown on the row.
 `n` opens a one-line input: paste a PR URL or `ORG/REPO#N` (optionally
 followed by a note) to review it by hand. **`p` looks for PRs you have not
 been shown yet and starts reviewing them; `S` only refreshes the rows already
@@ -202,11 +206,13 @@ keep the follow-up work on screen until it's done.
   up to 3 times, so hooks must be safe to run twice.
 - **After-merge notes**: unchecked task-list items under an `After merge`
   heading in the PR description become to-dos when the PR merges.
-- **The Finished tab** (`tab`) lists merged PRs with open to-dos. `enter`
+- **The Finished tab** (`tab`) lists merged PRs with open to-dos; their
+  worktrees stay until the row ends. `enter`
   opens claude primed with the PR and its follow-ups; `t` walks the to-dos
   (`enter` ticks one); `a` adds one; `1`–`9` tick directly; `o` opens the first to-do's
   link (else the PR); `x` dismisses; `K` stops the follow-ups agent. The last
-  tick clears the row and stops its agent.
+  tick ends the row like `x`: at once if its agent is done or absent,
+  otherwise once the agent stops.
 
 `H` in the my PRs or Finished tab — or `docket hooks edit [pr]` — opens claude in the hooks directory with the contract
 and a real payload, to write the hooks with you. `docket hooks test <pr>

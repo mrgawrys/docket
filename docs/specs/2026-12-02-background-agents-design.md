@@ -64,10 +64,17 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
   replace the status word. A `done` agent is a `◦` after the row's own status
   (`fixes ready ◦`): there is a live conversation, Enter continues it, `K`
   clears it. No notifications.
-- **Cleanup: the row's lifetime, plus `K`.** Dismissing a row, the PR merging
-  or closing, or a finished row's last to-do being ticked stops and removes its
-  agent. `K` on a row with a live agent stops and removes it. Quitting docket
-  leaves agents running.
+- **Cleanup: the row's lifetime, plus `K`.** A merged PR with open to-dos
+  moves to finished and keeps its worktree and agent. A row gone for good —
+  dismissed, merged or closed with no follow-ups, its last to-do ticked — ends
+  through one function: no agent or a `done` one → stop and remove it, clean up
+  the worktree, mark done. A working, needs-you or attached agent → the row is
+  *closing*: it keeps its status, list, `agent_session` and worktree (the status
+  cell shows the agent), and every poll cycle re-checks it; once the agent is
+  not busy, the same cleanup. Agents unavailable → wait; never delete a worktree
+  while we can't tell whether an agent works in it. `K` stops the agent now,
+  busy or not (attached still untracks), and on a closing row completes the
+  closing. Quitting docket leaves agents running.
 - **docket never messages an agent.** New feedback on a mine row starts a
   headless receive run exactly as today.
 - **A run starting on a row retires its agent from the row.** Any run start —
@@ -111,10 +118,11 @@ TUI ─► claude agents --json ─► state per row ─► label / ◦ marker
 | **Agents client** (new module) | List (`claude agents --json`), start (`--bg --resume` / `--bg -n <name> -- <prompt>`), stop, remove. Reports `unavailable` on a non-zero exit or unparseable JSON. One env builder shared with headless runs. | `claudeBin`, `claudeEnv`, `ctx.gh.env` |
 | **State mapping** (pure) | Claude state → row display: `starting`/`working` → `agent working`; `blocked`/`waiting` → `agent needs you`, except `blocked` with `status: idle` (nothing written to it yet) → `◦`; `idle`/`done` → `◦`; anything else or absent → no live agent. | — |
 | **Session choice** (pure) | Which conversation Enter opens: the live agent recorded in `agent_session` > `session_id` > `agent_session` > a new one. A session is only ever matched as a row's agent through `agent_session` — a live session under `session_id` docket never recorded is not docket's. Which cwd it runs in (unchanged from today's three builders). | State mapping |
-| **Retire rule** (pure) | Given a row's agent state and attach pid: `stop` or `untrack`. Used by run start, dismiss, retire, `K`, last to-do. | State mapping |
-| **Ctrl+C detector** (pure) | `isCtrlC(bytes)`: `0x03` or `ESC[99;5u` (optional `:event` suffix), anywhere in the chunk. | — |
+| **Retire rule** (pure) | Given a row's agent state and attach pid: `stop` or `untrack`. Used by run start and `K`. | State mapping |
+| **End-of-life rule** (pure) | Given a row's agent state and attach pid: end now, stop then end, or stay closing. Used by dismiss, retire, the last to-do and the closing pass. | State mapping |
+| **Ctrl+C detector** (pure) | `isCtrlC(bytes)`: `0x03`, `ESC[99;5u` or, with alternate keys on a non-Latin layout, `ESC[<key>::99;5u` (optional `:event` suffix), anywhere in the chunk. | — |
 | **`docket attach <key>`** | Resolves and starts the session, records it, runs the PTY wrapper, resets the terminal. Prints its own banner (the suspend loop's banner prints before attach could choose the foreground fallback). | Agents client, Session choice, Ctrl+C detector |
-| **Row fields** | `agent_session` — the session id docket put in the background; `agent_attach_pid` — the live `docket attach`, liveness checked as `isLiveReview` checks `pid`. Both cleared by every run start (`withoutRun`) and every retire. | state.ts |
+| **Row fields** | `agent_session` — the session id docket put in the background; `agent_attach_pid` — the live `docket attach`, liveness checked as `isLiveReview` checks `pid`. Both cleared by every run start (`withoutRun`) and every retire. `closing: { reason }` — a row that ended while its agent was busy. | state.ts |
 
 ### Session ids per entry point
 
@@ -143,10 +151,15 @@ From the spike, cleaned up:
 
 - **Run start:** `startReview` and `startReceive` (the latter is shared by the
   automatic trigger, `R` and `docket receive`).
-- **Retire:** before `cleanupEntry` removes the worktree the agent runs in.
-- **Dismiss**, **`K`** and **ticking a finished row's last to-do** (`tickTodo`).
-  `K` and dismiss spawn `claude`, so they run through the child-job path
-  (`verbJob`), not synchronously in the Ink process as `kill` does today.
+- **The end of a row** (sync's retire, dismiss, the last to-do) runs the
+  end-of-life function in `src/ending.ts`, which stops a done agent before
+  `cleanupEntry` removes the worktree it runs in. The closing pass runs first
+  in `reconcile` (poll and sync, no TTY needed); closing rows skip the GitHub
+  sync.
+- **`K`** retires with force, then completes a closing row.
+- Dismiss, `K` and the last to-do spawn `claude`, so the TUI runs them through
+  the child-job path (`verbJob`: `dismiss`, `stop-agent`, the hidden `finish`),
+  never in the Ink process. Only a row without an agent is pre-marked done.
 
 ## Error handling
 
@@ -174,8 +187,11 @@ Mocked as the suite already is — no network, no tokens, `claude` through
   that records argv — which session, which cwd, what gets recorded; the
   unavailable fallback; every call carries the shared env.
 - **Retire wiring:** a run start clears `agent_session` and stops a done agent
-  but leaves a working one; retire stops the agent before worktree cleanup;
-  the last to-do stops the follow-ups agent.
+  but leaves a working one.
+- **End of life:** the decision for no agent / done / working / needs-you /
+  attached / unavailable; the closing pass (busy waits, done cleans,
+  unavailable waits); finished keeps its worktree; `K` on a closing row
+  completes it; the TUI's last to-do fires `finish` for that row only.
 - **doctor:** a third, non-counting `warn` outcome; warns without background
   sessions, passes with them.
 - **Not tested:** the PTY loop and the status column.
