@@ -51,7 +51,7 @@ test("doctor: all checks green → exit 0, one ✓ per check", () => {
   });
   const r = sb.run(["doctor"]);
   expect(r.code).toBe(0);
-  expect(r.out.match(/✓/g)?.length).toBe(11);
+  expect(r.out.match(/✓/g)?.length).toBe(12);
   expect(r.out).not.toContain("✗");
   expect(r.out).toContain("code-review plugin");
   expect(r.out).toContain("✓ runs can call docket back:");
@@ -67,7 +67,7 @@ test("doctor: gh_account not set → that check is not run", () => {
   });
   const r = sb.run(["doctor"]);
   expect(r.code).toBe(0);
-  expect(r.out.match(/✓/g)?.length).toBe(10);
+  expect(r.out.match(/✓/g)?.length).toBe(11);
 });
 
 test("doctor: missing config → ✗ with a seeded config to edit, later checks skipped, exit 1", () => {
@@ -191,6 +191,16 @@ test("doctor: claude logged out → ✗ with a login hint for that config dir", 
   expect(r.code).toBe(1);
   expect(r.out).toContain(`✗ claude auth: not logged in (${home})`);
   expect(r.out).toContain(`CLAUDE_CONFIG_DIR=${home} claude auth login`);
+});
+
+test("doctor: a claude without --name → ✗, since every run would fail to start", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  const ok = sb.run(["doctor"]);
+  expect(ok.out).toContain("✓ claude: names its sessions (--name)");
+  const r = sb.run(["doctor"], { CLAUDE_NO_NAME_FLAG: "1" });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain("✗ claude: too old for --name");
 });
 
 test("doctor: code-review plugin missing → ✗ with install one-liner", () => {

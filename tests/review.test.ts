@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ALLOWED_TOOLS, type Config } from "../src/config";
-import { reviewPrompt } from "../src/reviewer";
+import { reviewPrompt, sessionName } from "../src/reviewer";
 import { makeSandbox, RUNNER_REPORT_ALLOW, RUNNER_SELF } from "./harness";
 
 const bareCfg = (review_prompt?: string): Config => ({
@@ -278,6 +278,23 @@ test("permission_mode picks claude's --permission-mode, dontAsk when unset", asy
   expect(sb.run(["review", "testorg/demo#8"]).code).toBe(0);
   await sb.waitEntry("testorg/demo#8", (x) => x.status === "ready");
   expect(sb.permModeCapture()).toBe("auto");
+});
+
+test("sessionName: the PR number and as much of its title as fits", () => {
+  expect(sessionName("45", "Fix login")).toBe("#45 Fix login");
+  expect(sessionName("45", "")).toBe("#45");
+  expect(sessionName("45", "Migrate the sessions table to ULID keys")).toBe(
+    "#45 Migrate the sessions table…",
+  );
+  expect(sessionName("45", "x".repeat(60)).length).toBe(32);
+});
+
+test("a review run names its claude session after the PR", async () => {
+  const sb = makeSandbox();
+  expect(sb.run(["review", "testorg/demo#7"]).code).toBe(0);
+  const e = await sb.waitEntry("testorg/demo#7", (x) => x.status === "ready");
+  expect(sb.nameCapture()).toBe(sessionName("7", e.title));
+  expect(sb.nameCapture()).toStartWith("#7 ");
 });
 
 test("scenario 9: missing config seeds a starter one and errors", () => {

@@ -371,6 +371,7 @@ test("docket receive runs regardless of receive_enabled, keys under mine:", asyn
     (x) => x.status === "ready",
   );
   expect(e.title).toBe("Manual PR"); // fetched via gh pr view
+  expect(sb.nameCapture()).toBe("#7 Manual PR");
   expect(e.note).toBeUndefined(); // consumed by the run it was given for
   // the glob read rules take any arguments; these keep `gh api` a GET
   const deny = sb.disallowedCapture().split(",");

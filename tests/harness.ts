@@ -43,6 +43,7 @@ export interface Sandbox {
   allowedCapture(): string;
   disallowedCapture(): string;
   permModeCapture(): string;
+  nameCapture(): string;
   cfgdirCapture(): string;
   cwdCapture(): string;
   watchdogCapture(): string;
@@ -126,6 +127,7 @@ export function makeSandbox(): Sandbox {
     allowedCapture: () => readFileSync(env.ALLOWED_CAPTURE!, "utf8"),
     disallowedCapture: () => readFileSync(env.DISALLOWED_CAPTURE!, "utf8"),
     permModeCapture: () => readFileSync(env.PERMMODE_CAPTURE!, "utf8"),
+    nameCapture: () => readFileSync(env.NAME_CAPTURE!, "utf8"),
     cfgdirCapture: () => readFileSync(env.CFGDIR_CAPTURE!, "utf8"),
     cwdCapture: () => readFileSync(env.CWD_CAPTURE!, "utf8"),
     watchdogCapture: () => readFileSync(env.WATCHDOG_CAPTURE!, "utf8"),

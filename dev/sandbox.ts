@@ -115,6 +115,10 @@ JSON
 
 const CLAUDE_SHIM = `#!/usr/bin/env bash
 if [ "$1" = --version ]; then echo "claude 0.0-test"; exit 0; fi
+if [ "$1" = --help ]; then
+  [ "\${CLAUDE_NO_NAME_FLAG:-0}" = 1 ] || echo "  -n, --name <name>  Set a display name for this session"
+  exit 0
+fi
 # the auth probe is not a review run — it must not land in CLAUDE_CALLS
 if [ "$1" = auth ] && [ "$2" = status ]; then
   if [ "\${CLAUDE_LOGGED_OUT:-0}" = 1 ]; then
@@ -131,6 +135,7 @@ for a in "$@"; do
   [ "$prev" = --allowedTools ] && printf '%s' "$a" >"\${ALLOWED_CAPTURE:?}"
   [ "$prev" = --disallowedTools ] && printf '%s' "$a" >"\${DISALLOWED_CAPTURE:?}"
   [ "$prev" = --permission-mode ] && printf '%s' "$a" >"\${PERMMODE_CAPTURE:?}"
+  [ "$prev" = --name ] && printf '%s' "$a" >"\${NAME_CAPTURE:?}"
   prev="$a"
 done
 printf '%s' "\${CLAUDE_CONFIG_DIR:-}" >"\${CFGDIR_CAPTURE:?}"
@@ -200,6 +205,7 @@ export function materialize(root: string): SandboxDirs {
     ALLOWED_CAPTURE: capture("allowed-capture"),
     DISALLOWED_CAPTURE: capture("disallowed-capture"),
     PERMMODE_CAPTURE: capture("permmode-capture"),
+    NAME_CAPTURE: capture("name-capture"),
     CFGDIR_CAPTURE: capture("cfgdir-capture"),
     CWD_CAPTURE: capture("cwd-capture"),
     WATCHDOG_CAPTURE: capture("watchdog-capture"),

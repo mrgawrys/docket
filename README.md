@@ -30,7 +30,8 @@ You'll also need:
 
 - macOS — scheduling uses launchd, notifications use osascript
 - `gh`, authenticated
-- the [`claude`](https://code.claude.com) CLI, logged in — in the account
+- the [`claude`](https://code.claude.com) CLI, recent enough to have
+  `--name` (runs name their sessions after the PR), logged in — in the account
   [`claude_config_dir`](docs/configuration.md#claude_config_dir) points at, if
   you set one
 - a local clone of every repo you want reviewed

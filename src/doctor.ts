@@ -191,6 +191,14 @@ export async function doctorCommand(
       // naming the dir matters on a machine with more than one account
       pass(`claude auth: logged in (${authDir(cfg)})`);
     }
+    if (/--name\b/.test(runs([claude, "--help"], claudeEnv(cfg)).out)) {
+      pass("claude: names its sessions (--name)");
+    } else {
+      fail(
+        "claude: too old for --name, so every run fails to start",
+        "upgrade Claude Code",
+      );
+    }
   } else {
     fail(
       `claude: ${claude} not runnable`,

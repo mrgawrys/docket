@@ -347,7 +347,19 @@ export type RunPlan = {
   allowedTools: string[];
   cwd: string;
   label: "review" | "receive";
+  name: string;
 };
+
+const SESSION_NAME_MAX = 32;
+
+// The session's display name in claude's prompt box, /resume picker and
+// terminal title: the PR number, then as much of its title as fits.
+export function sessionName(number: string, title = ""): string {
+  const full = `#${number} ${title.trim()}`.trim();
+  return full.length <= SESSION_NAME_MAX
+    ? full
+    : `${full.slice(0, SESSION_NAME_MAX - 1).trimEnd()}…`;
+}
 
 export function runPlan(ctx: Ctx, key: string, entry: Entry): RunPlan {
   const { repo, number } = splitKey(key);
@@ -361,6 +373,7 @@ export function runPlan(ctx: Ctx, key: string, entry: Entry): RunPlan {
       allowedTools,
       cwd: entry.checkout_path ?? "",
       label: "receive",
+      name: sessionName(number, entry.title),
     };
   }
   return {
@@ -368,6 +381,7 @@ export function runPlan(ctx: Ctx, key: string, entry: Entry): RunPlan {
     allowedTools,
     cwd: entry.local_path ?? ctx.cfg.repos[repo] ?? "",
     label: "review",
+    name: sessionName(number, entry.title),
   };
 }
 
@@ -448,6 +462,8 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
       plan.allowedTools.join(","),
       "--disallowedTools",
       GH_API_WRITE_DENY.join(","),
+      "--name",
+      plan.name,
     ],
     { cwd: plan.cwd, env, stdout: "pipe", stderr: "pipe" },
   );
