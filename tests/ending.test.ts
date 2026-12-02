@@ -229,6 +229,28 @@ test("K on a closing row stops the busy agent and completes the closing", () => 
   expect(existsSync(s.wt)).toBe(false);
 });
 
+test("K on a closing row you are attached to elsewhere leaves the agent and its worktree alone", () => {
+  const s = setup(
+    {
+      agent_session: "bg",
+      agent_attach_pid: process.pid,
+      closing: { reason: "dismissed" },
+    },
+    "working",
+  );
+  const r = s.sb.run(["stop-agent", KEY], {
+    CLAUDE_AGENTS_JSON: s.env.CLAUDE_AGENTS_JSON,
+  });
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("attached to its agent in another terminal");
+  expect(s.calls()).not.toContain("stop abcd1234");
+  expect(s.entry()).toMatchObject({
+    agent_session: "bg",
+    closing: { reason: "dismissed" },
+  });
+  expect(existsSync(s.wt)).toBe(true);
+});
+
 test("finish: the last to-do ends a finished row and cleans up the worktree it kept", () => {
   const key = "mine:testorg/demo#7";
   const s = setup({});

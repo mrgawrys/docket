@@ -9,7 +9,7 @@ import { selfArgs } from "./proc";
 import { acquireLock } from "./lock";
 import { killEntry } from "./list";
 import { attachCommand } from "./attach";
-import { agentsCli, listAgents, retireAgent } from "./agents";
+import { agentsCli, isAttached, listAgents, retireAgent } from "./agents";
 import { dismissKey, endMessage, endRow } from "./ending";
 import { pollCycle } from "./poll";
 import {
@@ -451,6 +451,13 @@ const stopAgent: Command = (args) =>
     if (!key) {
       console.error("usage: docket stop-agent KEY");
       return 1;
+    }
+    const before = loadState(ctx.paths.statePath)[key];
+    if (before?.closing && isAttached(before)) {
+      console.log(
+        `${key}: you are attached to its agent in another terminal — leave it there first`,
+      );
+      return 0;
     }
     const r = await retireAgent(ctx, key, { force: true });
     const head = `${key}: ${STOP_AGENT_MESSAGE[r]}`;
