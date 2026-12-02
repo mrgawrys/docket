@@ -51,3 +51,70 @@ export function pickReviewWorktrees(
   const picked = sha ? fresh.filter((w) => w.head === sha) : fresh;
   return picked.map((w) => w.path);
 }
+
+const git = (cwd: string, args: string[]) => {
+  const p = Bun.spawnSync(["git", "-C", cwd, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    ok: p.exitCode === 0,
+    out: p.stdout.toString().trimEnd(),
+    err: p.stderr.toString().trim(),
+  };
+};
+
+export type WorktreeVerdict = {
+  // porcelain lines outside the ignored paths
+  changes: string[];
+  // commits on HEAD that no remote ref and no landed sha contains
+  unlanded: number;
+};
+
+// What removing the worktree at path would lose. Any git failure is an error,
+// which every caller treats as "something to lose".
+export function inspectWorktree(
+  path: string,
+  ignore: string[],
+  landed: string[] = [],
+): WorktreeVerdict | { error: string } {
+  const status = git(path, [
+    "status",
+    "--porcelain",
+    "--",
+    ".",
+    ...ignore.map((p) => `:(exclude,glob)${p}`),
+  ]);
+  if (!status.ok) return { error: status.err || "git status failed" };
+  const count = git(path, [
+    "rev-list",
+    "--count",
+    "HEAD",
+    "--not",
+    "--remotes",
+    ...landed,
+  ]);
+  if (!count.ok) return { error: count.err || "git rev-list failed" };
+  return {
+    changes: status.out ? status.out.split("\n") : [],
+    unlanded: Number(count.out),
+  };
+}
+
+export const nothingToLose = (
+  v: WorktreeVerdict | { error: string },
+): boolean => !("error" in v) && !v.changes.length && !v.unlanded;
+
+// The PR's head sha as a landed commit, fetched from GitHub's pull ref when
+// the clone lacks it. Squash merges delete the branch, so without it pushed
+// work reads as unpushed. Unreachable → left out, which errs toward keeping.
+export function landedShas(
+  clone: string,
+  sha: string,
+  number: string,
+): string[] {
+  const has = () => git(clone, ["cat-file", "-e", `${sha}^{commit}`]).ok;
+  if (has()) return [sha];
+  git(clone, ["fetch", "origin", `refs/pull/${number}/head`]);
+  return has() ? [sha] : [];
+}
