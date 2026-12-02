@@ -18,6 +18,7 @@ import {
 import { offCommand, onCommand } from "./scheduler";
 import {
   bareKey,
+  mineKey,
   ensureState,
   entryKind,
   loadState,
@@ -100,7 +101,7 @@ async function withCtx(
     paths,
     log,
     gh: { gh: ghBin(), log, logPath: paths.logPath, env: ghEnv },
-    counters: { started: 0, reviewed: 0, failed: 0, skipped: 0, synced: 0 },
+    counters: { started: 0, failed: 0, skipped: 0, synced: 0 },
     current: { key: "" },
   };
   return fn(ctx);
@@ -124,7 +125,7 @@ async function withSignals(
 // the lock only stops overlapping poll/sync cycles from double-starting work.
 async function runLocked(ctx: Ctx, fn: () => Promise<number>): Promise<number> {
   const release = acquireLock(ctx.paths.lockDir, ctx.log);
-  if (!release) return 0; // another live run holds the lock (bash exits 0 here)
+  if (!release) return 0; // another live run holds the lock
   const onSignal = () => {
     // A poll started with `p` outlives the keystroke, so a suspended child may
     // hold the terminal by now — that Ctrl+C is the child's, not our cancel.
@@ -141,12 +142,6 @@ async function runLocked(ctx: Ctx, fn: () => Promise<number>): Promise<number> {
   } finally {
     release();
   }
-}
-
-// counters are per-cycle; the interactive menu can run several poll/sync
-// cycles in one process, so each starts from zero
-function resetCounters(ctx: Ctx): void {
-  ctx.counters = { started: 0, reviewed: 0, failed: 0, skipped: 0, synced: 0 };
 }
 
 // review/retry don't take the poll lock: they only mark state and spawn a
@@ -187,11 +182,7 @@ const CONSOLE: Out = {
   err: (line) => console.error(line),
 };
 
-const startedMsg = (
-  key: string,
-  result: StartResult,
-  out: Out = CONSOLE,
-): number => {
+const startedMsg = (key: string, result: StartResult, out: Out): number => {
   if (result === "started") {
     out.ok(
       `${key}: run started in the background — you'll get a notification; follow with: docket watch`,
@@ -209,7 +200,7 @@ const receiveStartedMsg = (
   ctx: Ctx,
   key: string,
   result: StartResult,
-  out: Out = CONSOLE,
+  out: Out,
 ): number => {
   if (result === "skipped") {
     const e = loadState(ctx.paths.statePath)[key];
@@ -219,21 +210,34 @@ const receiveStartedMsg = (
   return startedMsg(key, result, out);
 };
 
-// Cycle bodies shared by the subcommands and the interactive menu.
 const pollLocked = (ctx: Ctx, dry: boolean): Promise<number> =>
   runLocked(ctx, async () => {
-    resetCounters(ctx);
     await pollCycle(ctx, dry);
     return 0;
   });
 
 const syncLocked = (ctx: Ctx): Promise<number> =>
   runLocked(ctx, async () => {
-    resetCounters(ctx);
     await reconcile(ctx);
     ctx.log(`sync complete: ${ctx.counters.synced} updated`);
     return 0;
   });
+
+function fetchTitleUrl(
+  ctx: Ctx,
+  key: string,
+  out: Out,
+): { title?: string; url?: string } | null {
+  const { repo, number } = splitKey(key);
+  const info = prView<{ title?: string; url?: string }>(
+    ctx.gh,
+    repo,
+    number,
+    "title,url",
+  );
+  if (!info) out.err(`cannot fetch ${key} from GitHub (does the PR exist?)`);
+  return info;
+}
 
 const retryKey = (
   ctx: Ctx,
@@ -276,8 +280,8 @@ const receiveKey = (
   out: Out = CONSOLE,
 ): Promise<number> =>
   runUnlocked(ctx, async () => {
-    const key = entryKind(rawKey) === "mine" ? rawKey : `mine:${rawKey}`;
-    const { repo, number } = splitKey(key);
+    const key = mineKey(rawKey);
+    const { repo } = splitKey(key);
     // Refuse before anything is written: a typo'd repo must not leave a
     // permanent skipped row in the mine view. An already-tracked entry may
     // carry its own local_path, so only new keys are gated on the mapping.
@@ -285,16 +289,8 @@ const receiveKey = (
       out.err(`${repo} is not mapped in "repos" — add its clone path`);
       return 1;
     }
-    const info = prView<{ title?: string; url?: string }>(
-      ctx.gh,
-      repo,
-      number,
-      "title,url",
-    );
-    if (!info) {
-      out.err(`cannot fetch ${key} from GitHub (does the PR exist?)`);
-      return 1;
-    }
+    const info = fetchTitleUrl(ctx, key, out);
+    if (!info) return 1;
     updateEntry(ctx.paths.statePath, key, (e) => ({
       ...(e ?? { status: "open" as const }),
       title: info.title ?? e?.title ?? "",
@@ -323,17 +319,9 @@ const reviewKey = (
   out: Out = CONSOLE,
 ): Promise<number> =>
   runUnlocked(ctx, async () => {
-    const { repo, number } = splitKey(key);
-    const info = prView<{ title?: string; url?: string }>(
-      ctx.gh,
-      repo,
-      number,
-      "title,url",
-    );
-    if (!info) {
-      out.err(`cannot fetch ${key} from GitHub (does the PR exist?)`);
-      return 1;
-    }
+    const { repo } = splitKey(key);
+    const info = fetchTitleUrl(ctx, key, out);
+    if (!info) return 1;
     const result = await startReview(
       ctx,
       key,
@@ -345,29 +333,22 @@ const reviewKey = (
     return startedMsg(key, result, out);
   });
 
-const review: Command = (args) =>
-  withCtx((ctx) => {
-    const key = keyArg(args[0], "usage: docket review ORG/REPO#NUM|URL [note]");
-    if (!key) return Promise.resolve(1);
-    return reviewKey(ctx, bareKey(key), args[1]);
-  });
+const keyed =
+  (
+    usage: string,
+    run: (ctx: Ctx, key: string, note?: string) => Promise<number>,
+  ): Command =>
+  (args) =>
+    withCtx(async (ctx) => {
+      const key = keyArg(args[0], `usage: docket ${usage}`);
+      return key ? run(ctx, key, args[1]) : 1;
+    });
 
-const retry: Command = (args) =>
-  withCtx(async (ctx) => {
-    const key = keyArg(args[0], "usage: docket retry ORG/REPO#NUM [note]");
-    if (!key) return 1;
-    return retryKey(ctx, key, args[1]);
-  });
-
-const receive: Command = (args) =>
-  withCtx(async (ctx) => {
-    const key = keyArg(
-      args[0],
-      "usage: docket receive ORG/REPO#NUM|URL [note]",
-    );
-    if (!key) return 1;
-    return receiveKey(ctx, key, args[1]);
-  });
+const review = keyed("review ORG/REPO#NUM|URL [note]", (ctx, key, note) =>
+  reviewKey(ctx, bareKey(key), note),
+);
+const retry = keyed("retry ORG/REPO#NUM [note]", retryKey);
+const receive = keyed("receive ORG/REPO#NUM|URL [note]", receiveKey);
 
 // internal: the detached runner `startReview` spawns — one foreground review
 const exec: Command = (args) =>

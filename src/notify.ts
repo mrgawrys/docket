@@ -28,6 +28,6 @@ export async function notify(
   try {
     await Bun.$`osascript -e ${script}`.quiet();
   } catch {
-    // notifications are best-effort, exactly like the bash `|| true`
+    // notifications are best-effort
   }
 }

@@ -38,6 +38,16 @@ export const authDir = (
   env.CLAUDE_CONFIG_DIR ||
   join(env.HOME ?? "", ".claude");
 
+export function loginWarning(
+  cfg: Config,
+  run: AuthRun = defaultRun,
+): string | undefined {
+  const auth = claudeAuth(cfg, run);
+  return "ok" in auth && !auth.ok
+    ? `claude is not logged in (${auth.dir}) — run: docket doctor`
+    : undefined;
+}
+
 // Same binary and env startReview uses, so the probe cannot drift from what
 // the review actually runs. The exit code is useless here — `claude auth
 // status` exits 0 logged in or out — so only the JSON answers.

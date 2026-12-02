@@ -2,7 +2,7 @@ import type { Config } from "./config";
 import { isAllowed, isWriteShaped, type DenialGroup } from "./denials";
 import { wrapText, type PanelLine } from "./panel";
 import type { EntryKind } from "./state";
-import type { Chip } from "./summary";
+import { plural, type Chip } from "./summary";
 
 // How a run's denials read in the queue and in the denials view. Everything
 // here works off `Entry.denials` and the live config — nothing re-reads a log.
@@ -11,15 +11,11 @@ import type { Chip } from "./summary";
 // its groups. The view behind `D` is where the detail lives.
 export function denialChip(denials?: DenialGroup[]): Chip | undefined {
   if (!denials?.length) return undefined;
-  const total = denials.reduce((n, g) => n + g.count, 0);
-  return { text: `⊘ ${total}`, color: "yellow" };
+  return { text: `⊘ ${calls(denials)}`, color: "yellow" };
 }
 
 const calls = (groups: DenialGroup[]): number =>
   groups.reduce((n, g) => n + g.count, 0);
-
-const plural = (n: number, word: string): string =>
-  `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // What sits on the denials view's bar: the two numbers that say how much of
 // the run this was.

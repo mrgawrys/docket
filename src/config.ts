@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import type { EntryKind } from "./state";
 import { basename, join } from "node:path";
 import EXAMPLE_CONFIG from "../config.example.json" with { type: "text" };
 
@@ -143,6 +144,14 @@ export const effectiveReceiveAllowedTools = (cfg: Config): string[] => [
   ...RECEIVE_ALLOWED_TOOLS,
   ...(cfg.extra_receive_allowed_tools ?? []),
 ];
+
+export const extraToolsKey = (kind: EntryKind) =>
+  kind === "mine" ? "extra_receive_allowed_tools" : "extra_allowed_tools";
+
+export const allowedToolsFor = (cfg: Config, kind: EntryKind): string[] =>
+  kind === "mine"
+    ? effectiveReceiveAllowedTools(cfg)
+    : effectiveAllowedTools(cfg).split(",");
 
 // The receive task body, minus the fixed checkout hygiene that wraps it
 // (see receivePrompt). {number}/{repo} are substituted at run time. Plain
@@ -366,6 +375,15 @@ export async function loadConfig(p: Paths = paths()): Promise<Config> {
 // file with the repo copy orphaned. The rename swaps in a fresh inode, so a
 // mode the user tightened by hand (claude_env can hold an API key) has to be
 // carried over or the write silently widens it back to the umask default.
+export function editConfigText(
+  path: string,
+  edit: (text: string) => string,
+): Config {
+  const text = edit(readFileSync(path, "utf8"));
+  writeConfigText(path, text);
+  return JSON.parse(text) as Config;
+}
+
 export function writeConfigText(path: string, text: string): void {
   const real = existsSync(path) ? realpathSync(path) : path;
   const tmp = `${real}.tmp`;

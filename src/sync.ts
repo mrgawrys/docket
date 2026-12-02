@@ -17,6 +17,7 @@ import { feedbackNotification, notify } from "./notify";
 import { prepareCheckout, shouldAutoRun } from "./receive";
 import {
   cleanupEntry,
+  skipBlocked,
   spawnRunner,
   type Ctx,
   type StartResult,
@@ -58,9 +59,7 @@ export function decideSync(info: PrSyncInfo, me: string): SyncDecision {
   if (info.state === "CLOSED") return { kind: "done", reason: "closed" };
   const rev = (info.latestReviews ?? []).find((r) => r.author?.login === me);
   if (!rev) return { kind: "unchanged" };
-  const verdict = (rev.state ?? "")
-    .toLowerCase()
-    .replaceAll("_", "-") as Verdict;
+  const verdict = toVerdict(rev.state ?? "");
   const flags: string[] = [];
   if ((info.reviewRequests ?? []).some((r) => r.login === me))
     flags.push("re-requested");
@@ -79,7 +78,7 @@ export type MineSyncDecision =
   | {
       kind: "feedback";
       at: string;
-      verdict: "approved" | "changes-requested" | "commented";
+      verdict: Verdict;
       // Who left the review the verdict came from — the panel shows it, and
       // the TUI never fetches, so sync records it on the entry.
       reviewer: string;
@@ -108,11 +107,7 @@ export function mineStanding(
     if (!prev || r.submittedAt > prev.submittedAt) latest.set(r.author, r);
   }
   if (latest.size === 0) return undefined;
-  const worst = [...latest.values()].reduce((a, b) => {
-    const diff =
-      VERDICT_RANK[toVerdict(b.state)] - VERDICT_RANK[toVerdict(a.state)];
-    return diff > 0 || (diff === 0 && b.submittedAt > a.submittedAt) ? b : a;
-  });
+  const worst = [...latest.values()].reduce(worse);
   return { verdict: toVerdict(worst.state), reviewer: worst.author };
 }
 
@@ -170,11 +165,7 @@ export function decideMineSync(
   // Verdict and reviewer both come from the worst review (newest of the worst
   // on ties), so "X requested changes" is always something X actually did. The
   // cursor still advances past the newest review, whoever left it.
-  const worst = actionable.reduce((a, b) => {
-    const diff =
-      VERDICT_RANK[toVerdict(b.state)] - VERDICT_RANK[toVerdict(a.state)];
-    return diff > 0 || (diff === 0 && b.submittedAt > a.submittedAt) ? b : a;
-  });
+  const worst = actionable.reduce(worse);
   const newest = actionable.reduce((a, b) =>
     b.submittedAt > a.submittedAt ? b : a,
   );
@@ -188,6 +179,15 @@ export function decideMineSync(
 
 const toVerdict = (state: string): Verdict =>
   state.toLowerCase().replaceAll("_", "-") as Verdict;
+
+type Review = PrMineInfo["reviews"][number];
+
+// Newest of the worst on ties.
+const worse = (a: Review, b: Review): Review => {
+  const diff =
+    VERDICT_RANK[toVerdict(b.state)] - VERDICT_RANK[toVerdict(a.state)];
+  return diff > 0 || (diff === 0 && b.submittedAt > a.submittedAt) ? b : a;
+};
 
 // What happens when actionable feedback lands, after syncMine has recorded
 // the verdict and advanced the cursor. Injectable so tests can pin it.
@@ -226,10 +226,7 @@ export async function startReceive(
   if (note !== undefined) patchEntry(statePath, key, { note });
   const prep = prepareCheckout(ctx, key, entry);
   if (!prep.ok) {
-    ctx.log(`SKIP ${key}: ${prep.reason}`);
-    patchEntry(statePath, key, { status: "skipped", error: prep.reason });
-    await notify(ctx.cfg, "docket: receive blocked", prep.reason);
-    ctx.counters.skipped++;
+    await skipBlocked(ctx, key, prep.reason);
     return "skipped";
   }
   patchEntry(statePath, key, { status: "reviewing" });
@@ -262,10 +259,9 @@ async function syncMine(
   if (entry.hooks === undefined) {
     // Tracked before hooks existed: its PR opened long ago, so opened must
     // never fire for it. merged still will.
-    patchEntry(statePath, key, {
+    entry = patchEntry(statePath, key, {
       hooks: { opened: { at: timestamp(), ok: true, attempts: 0, none: true } },
     });
-    entry = loadState(statePath)[key] ?? entry;
   } else if (openedDue(entry, info)) {
     const f = await fireEvent(ctx, key, "opened");
     if (f.todos.length) addTodos(ctx, key, mergeTodos([], f.todos));
@@ -280,11 +276,10 @@ async function syncMine(
     flags.join(" ") !== (entry.flags ?? []).join(" ") ||
     (info.headRefName !== "" && info.headRefName !== entry.branch);
   if (changed) {
-    patchEntry(statePath, key, {
+    entry = patchEntry(statePath, key, {
       flags,
       ...(info.headRefName ? { branch: info.headRefName } : {}),
     });
-    entry = loadState(statePath)[key] ?? entry;
   }
 
   const standing = mineStanding(info, me);
@@ -293,11 +288,10 @@ async function syncMine(
     VERDICT_STATES.has(entry.status) &&
     (standing.verdict !== entry.status || standing.reviewer !== entry.reviewer)
   ) {
-    patchEntry(statePath, key, {
+    entry = patchEntry(statePath, key, {
       status: standing.verdict,
       reviewer: standing.reviewer,
     });
-    entry = loadState(statePath)[key] ?? entry;
   }
 
   // The thread counts ride along on every sync: resolving a thread is not a
@@ -310,14 +304,13 @@ async function syncMine(
   ) {
     const settled =
       entry.status === "ready" && threadsSettled(entry.threads, threads);
-    patchEntry(statePath, key, {
+    entry = patchEntry(statePath, key, {
       threads,
       ...(settled ? { status: standing?.verdict ?? "open" } : {}),
       ...(settled && standing ? { reviewer: standing.reviewer } : {}),
     });
     if (settled)
       ctx.log(`SYNC ${key}: every review thread resolved — no longer ready`);
-    entry = loadState(statePath)[key] ?? entry;
   }
 
   if (d.kind !== "feedback") return true;

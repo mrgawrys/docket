@@ -55,8 +55,10 @@ function git(cwd: string, args: string[]): GitResult {
   };
 }
 
+type Fail = { ok: false; reason: string };
+
 // Narrower than either result union, so both policies can return it.
-const fail = (what: string, r: GitResult): { ok: false; reason: string } => ({
+const fail = (what: string, r: GitResult): Fail => ({
   ok: false,
   reason: `${what}: ${r.err || r.out || "git failed"}`,
 });
@@ -102,10 +104,8 @@ function fallbackWorktree(
   reason: string,
 ): CheckoutResult {
   const path = slugPath(checkoutsDir, branch);
-  if (!git(clone, ["cat-file", "-e", `${headSha}^{commit}`]).ok) {
-    const fetch = git(clone, ["fetch", "origin", branch]);
-    if (!fetch.ok) return fail("git fetch", fetch);
-  }
+  const missing = ensureCommit(clone, clone, branch, headSha);
+  if (missing) return missing;
   const done = (): CheckoutResult => ({
     ok: true,
     path: real(path),
@@ -153,6 +153,31 @@ const headAt = (wt: string): string | undefined => {
   return r.ok ? r.out : undefined;
 };
 
+function liveWorktrees(clone: string): WorktreeInfo[] | Fail {
+  const list = git(clone, ["worktree", "list", "--porcelain"]);
+  return list.ok
+    ? parseWorktrees(list.out).filter((w) => !w.prunable)
+    : fail("git worktree list", list);
+}
+
+// The PR head may be newer than anything fetched yet.
+function ensureCommit(
+  cwd: string,
+  clone: string,
+  branch: string,
+  sha: string,
+): Fail | undefined {
+  if (git(cwd, ["cat-file", "-e", `${sha}^{commit}`]).ok) return undefined;
+  const fetch = git(clone, ["fetch", "origin", branch]);
+  return fetch.ok ? undefined : fail("git fetch", fetch);
+}
+
+const hasLocalBranch = (clone: string, branch: string): boolean =>
+  git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+
+const addTracking = (clone: string, branch: string, path: string): GitResult =>
+  addWorktree(clone, ["--track", "-b", branch, path, `origin/${branch}`]);
+
 // A worktree whose directory is gone stays registered until pruned, and
 // `worktree add` refuses its path — prune first.
 function addWorktree(clone: string, args: string[]): GitResult {
@@ -166,9 +191,8 @@ export function resolveCheckout(
   headSha: string,
   checkoutsDir: string,
 ): CheckoutResult {
-  const list = git(clone, ["worktree", "list", "--porcelain"]);
-  if (!list.ok) return fail("git worktree list", list);
-  const worktrees = parseWorktrees(list.out).filter((w) => !w.prunable);
+  const worktrees = liveWorktrees(clone);
+  if (!Array.isArray(worktrees)) return worktrees;
   const found = worktrees.find((w) => w.branch === `refs/heads/${branch}`);
   // A copy docket already owns is docket's own tracking worktree, and its
   // path is where the fallback would go: nothing to fall back to, so the
@@ -191,12 +215,9 @@ export function resolveCheckout(
     if (!status.ok) return fail("git status", status);
     if (status.out) return fallback(`checkout dirty: ${path}`);
 
-    // The PR head may be newer than anything fetched yet — without its object
-    // the comparison below can only error out.
-    if (!git(path, ["cat-file", "-e", `${headSha}^{commit}`]).ok) {
-      const fetch = git(clone, ["fetch", "origin", branch]);
-      if (!fetch.ok) return fail("git fetch", fetch);
-    }
+    // Without the head's object the comparison below can only error out.
+    const missing = ensureCommit(path, clone, branch, headSha);
+    if (missing) return missing;
 
     // Unpushed commits on top of the PR head are usable, and so is a checkout
     // behind it — only a history the PR head is missing from entirely is not.
@@ -215,9 +236,7 @@ export function resolveCheckout(
   // A local branch that is checked out nowhere is still the user's work —
   // `worktree add -b` would refuse it anyway, and taking it over would put
   // docket's cleanup in charge of a branch the author owns.
-  if (
-    git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok
-  )
+  if (hasLocalBranch(clone, branch))
     return fallback(`branch ${branch} exists locally but isn't checked out`);
 
   // The branch exists nowhere locally: fetch it and give it a worktree of
@@ -230,13 +249,7 @@ export function resolveCheckout(
   // `worktree add` only reports "already exists" — reuse it instead.
   if (worktrees.some((w) => real(w.path) === real(path)))
     return fallback(`branch ${branch} exists nowhere locally`);
-  const add = addWorktree(clone, [
-    "--track",
-    "-b",
-    branch,
-    path,
-    `origin/${branch}`,
-  ]);
+  const add = addTracking(clone, branch, path);
   if (!add.ok) return fail("git worktree add", add);
   // realpath, to match what `git worktree list` will report on the next call —
   // otherwise the same checkout gets recorded twice under two spellings.
@@ -268,9 +281,8 @@ export function visitCheckout(
   branch: string,
   checkoutsDir: string,
 ): VisitResult {
-  const list = git(clone, ["worktree", "list", "--porcelain"]);
-  if (!list.ok) return fail("git worktree list", list);
-  const worktrees = parseWorktrees(list.out).filter((w) => !w.prunable);
+  const worktrees = liveWorktrees(clone);
+  if (!Array.isArray(worktrees)) return worktrees;
 
   const found = worktrees.find((w) => w.branch === `refs/heads/${branch}`);
   if (found) return { ok: true, path: found.path };
@@ -290,9 +302,7 @@ export function visitCheckout(
 
   // The branch is the user's, checked out nowhere: give it a worktree rather
   // than a detached copy of what GitHub has. Their commits are the point.
-  if (
-    git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok
-  ) {
+  if (hasLocalBranch(clone, branch)) {
     const add = addWorktree(clone, [path, branch]);
     if (!add.ok) return fail("git worktree add", add);
     return {
@@ -304,13 +314,7 @@ export function visitCheckout(
 
   const fetch = git(clone, ["fetch", "origin", branch]);
   if (!fetch.ok) return fail("git fetch", fetch);
-  const add = addWorktree(clone, [
-    "--track",
-    "-b",
-    branch,
-    path,
-    `origin/${branch}`,
-  ]);
+  const add = addTracking(clone, branch, path);
   if (!add.ok) return fail("git worktree add", add);
   return {
     ok: true,

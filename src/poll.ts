@@ -12,6 +12,7 @@ import { notify } from "./notify";
 import { startReview, type Ctx } from "./reviewer";
 import {
   loadState,
+  mineKey,
   recordActivity,
   timestamp,
   updateEntry,
@@ -47,7 +48,7 @@ function discoverMine(ctx: Ctx, dry: boolean, known: State): void {
   // the login may itself be listed in orgs — one search per owner is enough
   for (const owner of new Set([...ctx.cfg.orgs, login])) {
     for (const c of searchMyPrs(ctx.gh, owner)) {
-      const key = `mine:${c.repo}#${c.number}`;
+      const key = mineKey(`${c.repo}#${c.number}`);
       if (seen.has(key)) continue;
       seen.add(key);
       if (!(c.repo in ctx.cfg.repos)) continue; // unmapped repo: not listed

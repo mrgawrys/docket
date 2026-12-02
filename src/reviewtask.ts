@@ -4,6 +4,7 @@
 // src/wizard/reviewtask.ts.
 
 import { ALLOWED_TOOLS } from "./config";
+import { TRAILING_BLOCK } from "./summary";
 
 // What the step hands back — "default" is an answer, not an omission: it is
 // how `docket prompt` clears a custom task, which a mergeable fragment could
@@ -71,12 +72,6 @@ End your answer with a fenced json block, and nothing after it:
 \`\`\`
 `;
 }
-
-// Anchored at the end of the output, like src/summary.ts: the session may
-// quote json in its reasoning, and a block picked from the middle would be a
-// quote, not the answer. The leading group is greedy on purpose — a lazy one
-// starts at the *first* fence and swallows everything up to the final one.
-const TRAILING_BLOCK = /^([\s\S]*)\n?```(?:json)?[ \t]*\n([\s\S]*?)\n?```\s*$/;
 
 export function parseDerivedTools(
   stdout: string,

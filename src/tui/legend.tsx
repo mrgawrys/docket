@@ -78,9 +78,6 @@ export const MINE_KEYS: Binding[] = [
   { keys: "q", label: "quit" },
 ];
 
-// The denials view is a mode, not a panel: its own keys, its own way out. The
-// verbs are spelled out in full in the view's action block; what the legend
-// adds is how to move and how to leave.
 export const FINISHED_KEYS: Binding[] = [
   { keys: "j/k ↑/↓", label: "move" },
   { keys: "tab", label: "queue" },
@@ -132,6 +129,9 @@ export const TODO_KEYS: Binding[] = [
   { keys: "q", label: "quit" },
 ];
 
+// The denials view is a mode, not a panel: its own keys, its own way out. The
+// verbs are spelled out in full in the view's action block; what the legend
+// adds is how to move and how to leave.
 export const DENIAL_KEYS: Binding[] = [
   { keys: "enter", label: "hand all of it to claude", verb: "handoff" },
   { keys: "a", label: "add every safe rule to your config" },

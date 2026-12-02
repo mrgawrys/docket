@@ -575,7 +575,6 @@ export async function runNativeWizard(
     home,
   );
 
-  let wrote = false;
   const flow = async (): Promise<WizardOutcome> => {
     ui.say(ui.bold("docket setup"));
     ui.say(ui.dim(`config → ${p.configPath}`));
@@ -632,7 +631,6 @@ export async function runNativeWizard(
       receive,
     );
     if (!ok) return "came-up-short";
-    wrote = true;
     return shortfall ? "came-up-short-wrote" : "completed";
   };
 
@@ -649,7 +647,7 @@ export async function runNativeWizard(
     ui.close();
   }
 
-  if (wrote) {
+  if (outcome === "completed" || outcome === "came-up-short-wrote") {
     ui.step(7, "Checking the setup");
     const code = await runDoctor(p);
     ui.say();

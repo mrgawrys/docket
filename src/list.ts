@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import {
   claudeBin,
   claudeEnv,
-  effectiveAllowedTools,
-  effectiveReceiveAllowedTools,
+  allowedToolsFor,
+  extraToolsKey,
   runLogPath,
   type Config,
   type Paths,
@@ -189,14 +189,8 @@ export function buildHandoff(
       alreadyAllowed: isAllowed(g.suggestion, cfg, kind),
     })),
     configPath: paths.configPath,
-    extraAllowedTools:
-      (kind === "mine"
-        ? cfg.extra_receive_allowed_tools
-        : cfg.extra_allowed_tools) ?? [],
-    effectiveAllowedTools:
-      kind === "mine"
-        ? effectiveReceiveAllowedTools(cfg).join(",")
-        : effectiveAllowedTools(cfg),
+    extraAllowedTools: cfg[extraToolsKey(kind)] ?? [],
+    effectiveAllowedTools: allowedToolsFor(cfg, kind).join(","),
     runLogPath: logPath,
     runLogExists: existsSync(logPath),
   });

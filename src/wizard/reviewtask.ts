@@ -184,13 +184,17 @@ export async function runReviewTaskStep(
   }
 }
 
+const showTask = (ui: ReviewTaskOptions["ui"], task: string): void => {
+  for (const line of task.split("\n")) ui.say(`     ${ui.accent(line)}`);
+};
+
 async function dialogue(o: ReviewTaskOptions): Promise<StepResult> {
   const { ui } = o;
   const current = currentTask(o.cfg);
   const currentIsDefault = current === DEFAULT_REVIEW_PROMPT;
   if (!currentIsDefault) {
     ui.say(ui.dim("   current task:"));
-    for (const line of current.split("\n")) ui.say(`     ${ui.accent(line)}`);
+    showTask(ui, current);
   }
   ui.say("   1) default — run /code-review on the PR");
   ui.say("   2) custom  — write your own");
@@ -202,7 +206,7 @@ async function dialogue(o: ReviewTaskOptions): Promise<StepResult> {
   }
   if (choice === "1") return { task: "default" };
 
-  const task = await captureTask(o, currentTask(o.cfg));
+  const task = await captureTask(o, current);
   if (task === null) {
     // Nothing captured keeps the current task — which is the default answer
     // in the wizard, and the standing custom task in `docket prompt`.
@@ -213,7 +217,7 @@ async function dialogue(o: ReviewTaskOptions): Promise<StepResult> {
 
   ui.say();
   ui.say(ui.dim("   review task:"));
-  for (const line of task.split("\n")) ui.say(`     ${ui.accent(line)}`);
+  showTask(ui, task);
 
   const extras = await deriveExtras(o, task);
   if (extras === null) return { task: "custom", review_prompt: task };
@@ -269,7 +273,7 @@ async function receiveDialogue(
       : undefined;
   if (existing && existing !== DEFAULT_RECEIVE_PROMPT) {
     ui.say(ui.dim("   keeping your existing receive task:"));
-    for (const line of existing.split("\n")) ui.say(`     ${ui.accent(line)}`);
+    showTask(ui, existing);
     return { receive_enabled: true };
   }
 
@@ -292,7 +296,7 @@ async function receiveDialogue(
   }
   ui.say();
   ui.say(ui.dim("   receive task:"));
-  for (const line of task.split("\n")) ui.say(`     ${ui.accent(line)}`);
+  showTask(ui, task);
   return { receive_enabled: true, receive_prompt: task };
 }
 

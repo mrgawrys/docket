@@ -77,7 +77,7 @@ export interface Entry {
   // Absolute paths of git worktrees this review created, discovered after the
   // run wherever the agent put them; cleanupEntry removes exactly these.
   worktrees?: string[];
-  // Parsed once when the review finishes, so the queue renders from state
+  // What the run reported (`docket report`), so the queue renders from state
   // alone instead of reading a run log per row.
   summary?: Summary;
   // Parsed once from the run log too, for the same reason; absent when the
@@ -101,7 +101,7 @@ export function timestamp(): string {
 
 export function ensureState(statePath: string): void {
   mkdirSync(dirname(statePath), { recursive: true });
-  // size check mirrors the bash original's self-heal for a truncated/empty state.json
+  // size check: self-heal for a truncated/empty state.json
   if (!existsSync(statePath) || statSync(statePath).size === 0)
     writeFileSync(statePath, "{}\n");
 }
@@ -157,11 +157,12 @@ export function updateEntry(
   statePath: string,
   key: string,
   fn: (e: Entry | undefined) => Entry,
-): void {
-  withStateLock(statePath, () => {
+): Entry {
+  return withStateLock(statePath, () => {
     const s = loadState(statePath);
     s[key] = fn(s[key]);
     saveState(statePath, s);
+    return s[key];
   });
 }
 
@@ -171,8 +172,8 @@ export function patchEntry(
   statePath: string,
   key: string,
   patch: Partial<Entry>,
-): void {
-  updateEntry(
+): Entry {
+  return updateEntry(
     statePath,
     key,
     (e) =>
@@ -303,6 +304,8 @@ export function entryKind(key: string): EntryKind {
 export function bareKey(key: string): string {
   return key.startsWith("mine:") ? key.slice("mine:".length) : key;
 }
+
+export const mineKey = (key: string): string => `mine:${bareKey(key)}`;
 
 export function normalizeKey(input: string): string {
   const prefix = input.startsWith("mine:") ? "mine:" : "";

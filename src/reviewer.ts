@@ -9,12 +9,11 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import {
-  ALLOWED_TOOLS,
+  allowedToolsFor,
   claudeBin,
   claudeEnv,
-  effectiveReceiveAllowedTools,
   effectiveReviewPrompt,
   GH_API_WRITE_DENY,
   ghBin,
@@ -29,6 +28,7 @@ import { denialGroups, type DenialGroup } from "./denials";
 import type { GhCtx } from "./github";
 import type { Logger } from "./log";
 import { notify } from "./notify";
+import { runGit } from "./openers";
 import { selfArgs, selfCommand } from "./proc";
 import { parseRunEvent, tailLines } from "./runlog";
 import {
@@ -78,7 +78,6 @@ export function reviewPrompt(
 
 export interface Counters {
   started: number;
-  reviewed: number;
   failed: number;
   skipped: number;
   synced: number;
@@ -119,14 +118,8 @@ function prHeadSha(
   }
 }
 
-// List a clone's registered worktrees (absolute paths + head/branch), or [].
-function listWorktrees(clone: string): WorktreeInfo[] {
-  const p = Bun.spawnSync(
-    ["git", "-C", clone, "worktree", "list", "--porcelain"],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  return p.exitCode === 0 ? parseWorktrees(p.stdout.toString()) : [];
-}
+const listWorktrees = (clone: string): WorktreeInfo[] =>
+  parseWorktrees(runGit(["worktree", "list", "--porcelain"], clone) ?? "");
 
 // Legacy/orphan fallback for entries written before we recorded worktree paths:
 // match any registered worktree named pr-<number> (the old convention, and the
@@ -141,13 +134,7 @@ function legacyWorktrees(clone: string, number: string): string[] {
 // like a failure to the person who asked for the dismissal.
 export type Kept = { path: string; reason: "failed" | "has-commits" };
 
-const headOf = (wt: string): string | null => {
-  const p = Bun.spawnSync(["git", "-C", wt, "rev-parse", "HEAD"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return p.exitCode === 0 ? p.stdout.toString().trim() : null;
-};
+const headOf = (wt: string): string | null => runGit(["rev-parse", "HEAD"], wt);
 
 // Remove one worktree, or say what it left standing. A copy whose HEAD has
 // moved off the head it was created at holds commits that exist nowhere else
@@ -261,6 +248,17 @@ async function skipNoClone(
   ctx.counters.skipped++;
 }
 
+export async function skipBlocked(
+  ctx: Ctx,
+  key: string,
+  reason: string,
+): Promise<void> {
+  ctx.log(`SKIP ${key}: ${reason}`);
+  patchEntry(ctx.paths.statePath, key, { status: "skipped", error: reason });
+  await notify(ctx.cfg, "docket: receive blocked", reason);
+  ctx.counters.skipped++;
+}
+
 export async function startReview(
   ctx: Ctx,
   key: string,
@@ -330,36 +328,27 @@ export type RunPlan = {
   prompt: string;
   allowedTools: string[];
   cwd: string;
-  // review: discover the worktree the agent created after the run; mine:
-  // docket resolved the checkout itself, there is nothing to discover.
-  discoverWorktrees: boolean;
-  // notification + log prefix
   label: "review" | "receive";
 };
 
 export function runPlan(ctx: Ctx, key: string, entry: Entry): RunPlan {
   const { repo, number } = splitKey(key);
+  const allowedTools = [
+    ...allowedToolsFor(ctx.cfg, entryKind(key)),
+    reportAllowEntry(selfCommand()),
+  ];
   if (entryKind(key) === "mine") {
     return {
       prompt: receivePrompt(ctx.cfg, key, entry, entry.note),
-      allowedTools: [
-        ...effectiveReceiveAllowedTools(ctx.cfg),
-        reportAllowEntry(selfCommand()),
-      ],
+      allowedTools,
       cwd: entry.checkout_path ?? "",
-      discoverWorktrees: false,
       label: "receive",
     };
   }
   return {
     prompt: reviewPrompt(number, repo, ctx.cfg, entry.note),
-    allowedTools: [
-      ALLOWED_TOOLS,
-      ...(ctx.cfg.extra_allowed_tools ?? []),
-      reportAllowEntry(selfCommand()),
-    ],
+    allowedTools,
     cwd: entry.local_path ?? ctx.cfg.repos[repo] ?? "",
-    discoverWorktrees: true,
     label: "review",
   };
 }
@@ -390,10 +379,7 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
     // this spawn — a now-blocked checkout downgrades the run to skipped.
     const prep = prepareCheckout(ctx, key, entry);
     if (!prep.ok) {
-      ctx.log(`SKIP ${key}: ${prep.reason}`);
-      patchEntry(statePath, key, { status: "skipped", error: prep.reason });
-      await notify(ctx.cfg, "docket: receive blocked", prep.reason);
-      ctx.counters.skipped++;
+      await skipBlocked(ctx, key, prep.reason);
       return 1;
     }
     entry = loadState(statePath)[key] ?? entry; // fresh checkout_path
@@ -412,11 +398,11 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
     `${plan.label.toUpperCase()} ${key} in ${plan.cwd} — headless run, this takes a few minutes`,
   );
 
-  // Snapshot before the agent runs so we can tell which worktree it creates.
-  const sha = plan.discoverWorktrees
-    ? prHeadSha(ctx, localPath, number)
-    : undefined;
-  const worktreesBefore = plan.discoverWorktrees
+  // A review agent makes its own worktree, so snapshot before it runs to tell
+  // which one. A receive run works in the checkout docket already resolved.
+  const discover = plan.label === "review";
+  const sha = discover ? prHeadSha(ctx, localPath, number) : undefined;
+  const worktreesBefore = discover
     ? listWorktrees(localPath).map((w) => w.path)
     : [];
 
@@ -462,10 +448,7 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
   ctx.current.child = undefined;
   appendFileSync(ctx.paths.logPath, await stderrDone);
 
-  // Discover the worktree the agent made (any location) and record it so
-  // cleanupEntry can remove it later. Persisted after the status write below,
-  // which rewrites the entry wholesale.
-  const worktrees = plan.discoverWorktrees
+  const worktrees = discover
     ? pickReviewWorktrees(worktreesBefore, listWorktrees(localPath), sha)
     : [];
 
@@ -487,19 +470,16 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
     const ev = parseRunEvent(tailLines(runLog, 1)[0] ?? "");
     if (ev?.type === "result") sessionId = ev.session_id ?? "";
   }
-  // What the agent reported mid-run; the status writes below rewrite the entry.
-  const summary = loadState(statePath)[key]?.summary;
 
   const url = entry.url ?? "";
-  // A capitalized label for the notification title: "Review" | "Receive".
   const Label = plan.label[0]!.toUpperCase() + plan.label.slice(1);
   // Review entries are rewritten wholesale, as they always were. Mine entries
   // carry fields the run must not lose (branch, checkout_path, review_at,
   // reviewer, worktrees, flags) — for them, keep everything but the run's own
-  // leftovers. summary and denials belong to the finished run and are patched
-  // back on below: kept here, a clean run would inherit the last run's
-  // denial list. note is the same — it was written for this run,
-  // and a review entry already loses it by being rewritten wholesale.
+  // leftovers. denials belong to the finished run: kept here, a clean run
+  // would inherit the last run's denial list. note is the same — it was
+  // written for this run, and a review entry already loses it by being
+  // rewritten wholesale. summary is what the agent reported mid-run.
   const carry = (e: Entry | undefined): Partial<Entry> => {
     if (entryKind(key) !== "mine" || !e) return {};
     const {
@@ -513,42 +493,33 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
     } = e;
     return rest;
   };
+  const outcome = sessionId
+    ? { status: "ready" as const, session_id: sessionId }
+    : {
+        status: "failed" as const,
+        error: "claude run failed, see docket.log",
+      };
+  updateEntry(statePath, key, (e) => ({
+    ...carry(e),
+    ...outcome,
+    title,
+    url,
+    local_path: localPath,
+    updated_at: timestamp(),
+    ...(worktrees.length ? { worktrees } : {}),
+    ...(e?.summary ? { summary: e.summary } : {}),
+    ...(denials ? { denials } : {}),
+  }));
   if (sessionId) {
-    updateEntry(statePath, key, (e) => ({
-      ...carry(e),
-      status: "ready",
-      session_id: sessionId,
-      title,
-      url,
-      local_path: localPath,
-      updated_at: timestamp(),
-    }));
     ctx.log(`READY ${key} session=${sessionId} — run \`docket\` to open it`);
     await notify(ctx.cfg, `${Label} ready: ${key}`, title);
-    ctx.counters.reviewed++;
   } else {
-    updateEntry(statePath, key, (e) => ({
-      ...carry(e),
-      status: "failed",
-      title,
-      url,
-      local_path: localPath,
-      error: "claude run failed, see docket.log",
-      updated_at: timestamp(),
-    }));
     ctx.log(
       `FAILED ${key} — retry with: docket retry ${key}, or check your setup: docket doctor`,
     );
     await notify(ctx.cfg, `${Label} FAILED: ${key}`, title);
     ctx.counters.failed++;
   }
-  // Both are discovered facts about the finished run, and the status writes
-  // above rewrite the entry wholesale — so they are patched on afterwards.
-  const patch: Partial<Entry> = {};
-  if (worktrees.length) patch.worktrees = worktrees;
-  if (summary) patch.summary = summary;
-  if (denials) patch.denials = denials;
-  if (Object.keys(patch).length) patchEntry(statePath, key, patch);
   ctx.current.key = "";
   return 0;
 }

@@ -6,7 +6,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Same shims as tests/tests.sh, knobs included: GH_PR_STATUS_JSON,
+// Shim knobs: GH_PR_STATUS_JSON,
 // GH_PR_VIEW_FAIL, GH_AUTH_STATUS_TEXT, GH_ORG_LIST, GH_ORG_LIST_FAIL,
 // GH_MINE_SEARCH_JSON, GH_PR_MINE_JSON, GH_PR_HOOK_JSON, GH_PR_HEADREF_JSON, GH_THREADS_JSON,
 // GH_REVIEW_COMMENTS_JSON,

@@ -11,7 +11,7 @@ import {
   loadConfig,
   paths as resolvePaths,
 } from "../config";
-import { selfArgs } from "../proc";
+import { selfCommand } from "../proc";
 import { type WizardOutcome, cleanEnv } from "./flow";
 import { hooksDir } from "../hooks";
 import { hookContract } from "../hookscmd";
@@ -20,11 +20,7 @@ import PROMPT from "./claude-prompt.md" with { type: "text" };
 // The prompt tells claude to run doctor at the end, so it needs the command
 // this very process would be re-invoked with — `docket doctor` once installed,
 // `bun /path/src/main.ts doctor` in development.
-const shellQuote = (arg: string): string =>
-  /^[\w./:@-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-
-export const doctorInvocation = (): string =>
-  selfArgs("doctor").map(shellQuote).join(" ");
+export const doctorInvocation = (): string => `${selfCommand()} doctor`;
 
 // The prototype exported the paths as env vars from its launcher; the shipped
 // wizard writes them into the prompt, so nothing about the session depends on

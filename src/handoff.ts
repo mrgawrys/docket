@@ -1,4 +1,5 @@
 import type { DenialGroup } from "./denials";
+import { plural } from "./summary";
 
 // The one-shot prompt for an interactive claude session the user hands a run's
 // denials to — for whatever the mechanical apply can't settle: a write-shaped
@@ -45,7 +46,7 @@ function groupBlock(g: DenialGroup): string {
 
 export function handoffPrompt(input: HandoffInput): string {
   const count = input.groups.length;
-  const scopeLabel = `all ${count} denial group${count === 1 ? "" : "s"}`;
+  const scopeLabel = `all ${plural(count, "denial group")}`;
   const header =
     `A headless review of ${input.key} hit permission denials docket ` +
     `could not settle mechanically. Below is ${scopeLabel} it turned away:`;

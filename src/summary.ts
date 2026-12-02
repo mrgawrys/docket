@@ -46,7 +46,8 @@ export interface Split {
 // a block picked from the middle would put a code sample in the queue. The
 // leading group is greedy on purpose — a lazy one starts at the *first* fence in
 // the message and swallows everything up to the final one.
-const TRAILING_BLOCK = /^([\s\S]*)\n?```(?:json)?[ \t]*\n([\s\S]*?)\n?```\s*$/;
+export const TRAILING_BLOCK =
+  /^([\s\S]*)\n?```(?:json)?[ \t]*\n([\s\S]*?)\n?```\s*$/;
 
 const RISKS: Risk[] = ["low", "medium", "high"];
 
@@ -107,6 +108,9 @@ export function splitSummary(result: string): Split {
   return { summary, prose: (m[1] ?? "").trimEnd() };
 }
 
+export const plural = (n: number, word: string): string =>
+  `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export interface Chip {
   text: string;
   color?: string;
@@ -119,7 +123,7 @@ export function issueChip(summary?: Summary): Chip | undefined {
   if (n === undefined) return undefined;
   if (n === 0) return { text: "✓ clean", color: "green" };
   return {
-    text: `⚠ ${n} issue${n === 1 ? "" : "s"}`,
+    text: `⚠ ${plural(n, "issue")}`,
     color: summary?.risk === "high" ? "red" : "yellow",
   };
 }

@@ -1,15 +1,15 @@
 import { Box, render, Text, useApp, useInput, useWindowSize } from "ink";
-import { openSync, readFileSync, watch } from "node:fs";
+import { openSync, watch } from "node:fs";
 import { dirname } from "node:path";
 import { ReadStream } from "node:tty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Feed, windowLines } from "../activity";
 import { readAssessment } from "../assessment";
-import { claudeAuth } from "../auth";
+import { loginWarning } from "../auth";
 import {
+  editConfigText,
   readConfigSync,
   runLogPath,
-  writeConfigText,
   type Config,
   type Paths,
 } from "../config";
@@ -27,6 +27,8 @@ import {
 import {
   buildOpener,
   launchDetached,
+  NO_URL_REASON,
+  noOpenerReason,
   openerContext,
   resolveOpeners,
   resolveEntryWorktree,
@@ -40,6 +42,7 @@ import {
   entryKind,
   isLiveReview,
   loadState,
+  mineKey,
   nameEntry,
   pendingEntries,
   splitKey,
@@ -48,7 +51,13 @@ import {
 } from "../state";
 import { nextSortMode, orderRows, type SortMode } from "../order";
 import { addTodo, firstOpenLink, listHooks, tickTodo } from "../hooks";
-import { finishedLines, PANEL_HEIGHT, panelLines } from "../panel";
+import {
+  finishedLines,
+  PANEL_HEIGHT,
+  panelLines,
+  standingAssessment,
+} from "../panel";
+import { plural } from "../summary";
 import { Help, Legend } from "./legend";
 import { Panel } from "./panel";
 import { Queue, type Row } from "./queue";
@@ -135,7 +144,14 @@ function Bar({
   );
 }
 
-// Both lists named, with their counts, the open one filled in. This is where
+const INPUT_HINT = {
+  name: "(enter saves, empty clears, esc cancels)",
+  todo: "(enter adds, esc cancels)",
+  pr: "(URL or ORG/REPO#N, then a note · enter runs, esc cancels)",
+} as const;
+type InputKind = keyof typeof INPUT_HINT;
+
+// Every list named, with their counts, the open one filled in. This is where
 // `tab` lives: the key is shown next to what it switches, not in the verb list.
 type ListName = "queue" | "mine" | "finished";
 const LISTS: ListName[] = ["queue", "mine", "finished"];
@@ -227,7 +243,8 @@ export function App({
   >(initialKey ? { [list]: initialKey } : {});
   const cursorKey = cursorKeys[list];
   const setCursorKey = useCallback(
-    (key: string | undefined) => setCursorKeys((c) => ({ ...c, [list]: key })),
+    (key: string | undefined) =>
+      setCursorKeys((c) => (c[list] === key ? c : { ...c, [list]: key })),
     [list],
   );
   const [view, setView] = useState<"list" | "help" | "denials" | "log">("list");
@@ -241,12 +258,10 @@ export function App({
   useEffect(() => feed?.subscribe(() => setFeedTick((t) => t + 1)), [feed]);
   const job = feed?.job;
   const [status, setStatus] = useState<string | undefined>();
-  // The `n` footer input; undefined = closed.
-  const [prInput, setPrInput] = useState<string | undefined>();
-  // The `a` footer input in the to-do walk; undefined = closed.
-  const [todoInput, setTodoInput] = useState<string | undefined>();
-  // The `N` footer input, prefilled with the row's name; undefined = closed.
-  const [nameInput, setNameInput] = useState<string | undefined>();
+  // The footer input, which owns the keyboard while open; undefined = closed.
+  const [footerInput, setFooterInput] = useState<
+    { kind: InputKind; text: string } | undefined
+  >();
   // The PR the denials view is reading, pinned when D opened it. Its verbs act
   // on this key and never on the queue cursor, which a finishing poll can move.
   const [denialKey, setDenialKey] = useState<string | undefined>();
@@ -298,21 +313,7 @@ export function App({
     if (!current || summary?.headline)
       return { kind: "none", reason: "" } as const;
     const a = readAssessment(runLogPath(paths, current.key));
-    if (a.kind === "none" && kind === "mine" && current.entry.reviewer) {
-      // What the reviewer said, and what is still open — not a promise of
-      // feedback: a bare approval with every thread resolved has none.
-      const t = current.entry.threads;
-      const tail = t?.unresolved
-        ? ` — ${t.unresolved} unresolved thread${t.unresolved === 1 ? "" : "s"}`
-        : t?.total
-          ? " — all threads resolved"
-          : "";
-      return {
-        kind: "text",
-        text: `${current.entry.status} by ${current.entry.reviewer}${tail}`,
-      } as const;
-    }
-    return a;
+    return kind === "mine" ? standingAssessment(current.entry, a) : a;
   }, [current, summary, paths, kind]);
 
   // A failed run has no session to resume, which is exactly where the denials
@@ -355,12 +356,12 @@ export function App({
       }
     }
     for (const verb of ["shell", "diff"]) {
-      if (!resolved[verb]) u[verb] = `no ${verb} opener found on PATH`;
+      if (!resolved[verb]) u[verb] = noOpenerReason(verb);
       else if (noCopy) u[verb] = noCopy;
     }
     // browse wants no worktree — only the url the entry was tracked with.
-    if (!resolved.browse) u.browse = "no browse opener found on PATH";
-    else if (!current.entry.url) u.browse = "no PR url recorded on this entry";
+    if (!resolved.browse) u.browse = noOpenerReason("browse");
+    else if (!current.entry.url) u.browse = NO_URL_REASON;
     if (kind === "mine") {
       // Only the statically known reasons grey R: a dirty/ahead checkout is
       // found out by the trigger flow (probing git per row per render is too
@@ -388,10 +389,12 @@ export function App({
     job?.running && view !== "log"
       ? `${job.verb}… · l shows the log`
       : undefined;
-  const footer =
-    prInput !== undefined || todoInput !== undefined || nameInput !== undefined
-      ? "input"
-      : (status ?? jobHint ?? notice ?? authWarning);
+  const footer = status ?? jobHint ?? notice ?? authWarning;
+  const inputLabel: Record<InputKind, string> = {
+    name: `name ${current ? bareKey(current.key) : ""}`,
+    todo: "add to-do",
+    pr: `${list === "mine" ? "receive" : "review"} PR`,
+  };
   const footerColor =
     notice !== undefined && footer === notice ? "red" : "yellow";
   // The frame is as tall as its content, never the terminal: the queue takes
@@ -613,55 +616,41 @@ export function App({
   // The `n` submit: parse, then hand to the view's verb — review a PR from
   // the queue, receive feedback on one of the user's own from the mine view.
   const submitPr = (text: string) => {
-    setPrInput(undefined);
     const r = parsePrInput(text, liveCfg);
     if ("error" in r) return setStatus(r.error);
     if (list === "mine") {
-      setCursorKey(entryKind(r.key) === "mine" ? r.key : `mine:${r.key}`);
+      setCursorKey(mineKey(r.key));
       return run(`receiving ${r.key}`, () => actions.receive(r.key, r.note));
     }
     setCursorKey(r.key);
     run(`reviewing ${r.key}`, () => actions.review(r.key, r.note));
   };
+  const submitName = (name: string) => {
+    if (!current) return;
+    setStatus(nameEntry(paths.statePath, current.key, name));
+    reload();
+  };
+  const submitTodo = (raw: string) => {
+    const text = raw.trim();
+    if (!text || !current) return;
+    setStatus(addTodo(paths.statePath, current.key, text));
+    if (todoFocus !== undefined) setTodoFocus(current.entry.todos?.length ?? 0);
+    reload();
+  };
+  const submitInput = { pr: submitPr, name: submitName, todo: submitTodo };
 
   useInput((input, key) => {
-    if (nameInput !== undefined) {
-      if (key.escape) return setNameInput(undefined);
+    if (footerInput) {
+      const { kind, text } = footerInput;
+      if (key.escape) return setFooterInput(undefined);
       if (key.return) {
-        setNameInput(undefined);
-        if (!current) return;
-        setStatus(nameEntry(paths.statePath, current.key, nameInput));
-        return reload();
+        setFooterInput(undefined);
+        return submitInput[kind](text);
       }
       if (key.backspace || key.delete)
-        return setNameInput(nameInput.slice(0, -1));
+        return setFooterInput({ kind, text: text.slice(0, -1) });
       if (input && !key.ctrl && !key.meta)
-        return setNameInput(nameInput + input);
-      return;
-    }
-    if (todoInput !== undefined) {
-      if (key.escape) return setTodoInput(undefined);
-      if (key.return) {
-        setTodoInput(undefined);
-        const text = todoInput.trim();
-        if (!text || !current) return;
-        setStatus(addTodo(paths.statePath, current.key, text));
-        if (todoFocus !== undefined)
-          setTodoFocus(current.entry.todos?.length ?? 0);
-        return reload();
-      }
-      if (key.backspace || key.delete)
-        return setTodoInput(todoInput.slice(0, -1));
-      if (input && !key.ctrl && !key.meta)
-        return setTodoInput(todoInput + input);
-      return;
-    }
-    if (prInput !== undefined) {
-      // The footer input owns the keyboard while it is open.
-      if (key.escape) return setPrInput(undefined);
-      if (key.return) return submitPr(prInput);
-      if (key.backspace || key.delete) return setPrInput(prInput.slice(0, -1));
-      if (input && !key.ctrl && !key.meta) return setPrInput(prInput + input);
+        return setFooterInput({ kind, text: text + input });
       return;
     }
     if (input === "q") return exit(); // quits from any view, help included
@@ -697,12 +686,15 @@ export function App({
         const { add } = addable(viewGroups, liveCfg, denialKind);
         if (!add.length) return setStatus("nothing to add");
         try {
-          let text = readFileSync(paths.configPath, "utf8");
-          for (const g of add)
-            text = applySuggestion(text, g.suggestion, denialKind);
-          writeConfigText(paths.configPath, text);
-          setLiveCfg(JSON.parse(text) as Config);
-          setStatus(`added ${add.length} rule${add.length === 1 ? "" : "s"}`);
+          setLiveCfg(
+            editConfigText(paths.configPath, (text) =>
+              add.reduce(
+                (t, g) => applySuggestion(t, g.suggestion, denialKind),
+                text,
+              ),
+            ),
+          );
+          setStatus(`added ${plural(add.length, "rule")}`);
         } catch (e) {
           setStatus(`add failed: ${e}`);
         }
@@ -734,7 +726,7 @@ export function App({
         return reload();
       }
       if (input === "o") return browse();
-      if (input === "a") return setTodoInput("");
+      if (input === "a") return setFooterInput({ kind: "todo", text: "" });
       return;
     }
     if (input === "H" && list !== "queue") {
@@ -752,7 +744,8 @@ export function App({
     }
     if (key.tab)
       return setList(LISTS[(LISTS.indexOf(list) + 1) % LISTS.length]!);
-    if (input === "N" && current) return setNameInput(current.entry.name ?? "");
+    if (input === "N" && current)
+      return setFooterInput({ kind: "name", text: current.entry.name ?? "" });
     if (list === "finished") {
       if (input === "j" || key.downArrow) return move(1);
       if (input === "k" || key.upArrow) return move(-1);
@@ -770,7 +763,7 @@ export function App({
         const firstOpen = current.entry.todos.findIndex((t) => !t.done);
         return setTodoFocus(Math.max(0, firstOpen));
       }
-      if (input === "a") return setTodoInput("");
+      if (input === "a") return setFooterInput({ kind: "todo", text: "" });
       if (/^[1-9]$/.test(input)) {
         setStatus(tickTodo(paths.statePath, current.key, Number(input) - 1));
         return reload();
@@ -782,7 +775,7 @@ export function App({
       }
       return;
     }
-    if (input === "n") return setPrInput("");
+    if (input === "n") return setFooterInput({ kind: "pr", text: "" });
     if (input === "O") {
       const next = nextSortMode(sort);
       setSort(next);
@@ -967,22 +960,10 @@ export function App({
         }
         unavailable={unavailable}
       />
-      {nameInput !== undefined ? (
+      {footerInput ? (
         <Text color="cyan" wrap="truncate-end">
-          name {current ? bareKey(current.key) : ""} ▸ {nameInput}█{" "}
-          <Text dimColor>(enter saves, empty clears, esc cancels)</Text>
-        </Text>
-      ) : todoInput !== undefined ? (
-        <Text color="cyan" wrap="truncate-end">
-          add to-do ▸ {todoInput}█{" "}
-          <Text dimColor>(enter adds, esc cancels)</Text>
-        </Text>
-      ) : prInput !== undefined ? (
-        <Text color="cyan" wrap="truncate-end">
-          {list === "mine" ? "receive" : "review"} PR ▸ {prInput}█{" "}
-          <Text dimColor>
-            (URL or ORG/REPO#N, then a note · enter runs, esc cancels)
-          </Text>
+          {inputLabel[footerInput.kind]} ▸ {footerInput.text}█{" "}
+          <Text dimColor>{INPUT_HINT[footerInput.kind]}</Text>
         </Text>
       ) : (
         // always a row, empty or not: a message arriving must not shift the
@@ -1011,11 +992,7 @@ export function runTui(
   // Probed once, like the openers — it costs a subprocess, and the answer
   // cannot change while the queue is on screen. `unknown` stays quiet, the
   // same way the poller carries on rather than blocking on a broken probe.
-  const auth = claudeAuth(ctx.cfg);
-  const authWarning =
-    "ok" in auth && !auth.ok
-      ? `claude is not logged in (${auth.dir}) — run: docket doctor`
-      : undefined;
+  const authWarning = loginWarning(ctx.cfg);
   let selected: string | undefined;
   let sort: SortMode | undefined;
   // The frame is sized to the terminal, so it starts at the top of a cleared

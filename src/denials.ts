@@ -1,8 +1,4 @@
-import {
-  effectiveAllowedTools,
-  effectiveReceiveAllowedTools,
-  type Config,
-} from "./config";
+import { allowedToolsFor, extraToolsKey, type Config } from "./config";
 import type { EntryKind } from "./state";
 
 // What a headless review's permission denials say, read off its stream-json run
@@ -228,11 +224,9 @@ export function isAllowed(
   cfg: Config,
   kind: EntryKind = "review",
 ): boolean {
-  const list =
-    kind === "mine"
-      ? effectiveReceiveAllowedTools(cfg)
-      : effectiveAllowedTools(cfg).split(",");
-  return list.some((entry) => entry.trim() === suggestion);
+  return allowedToolsFor(cfg, kind).some(
+    (entry) => entry.trim() === suggestion,
+  );
 }
 
 // A group's suggestion, added to the config text on disk — into the extras
@@ -245,8 +239,7 @@ export function applySuggestion(
   kind: EntryKind = "review",
 ): string {
   const cfg = JSON.parse(configText) as Config;
-  const field =
-    kind === "mine" ? "extra_receive_allowed_tools" : "extra_allowed_tools";
+  const field = extraToolsKey(kind);
   const tools = cfg[field] ?? [];
   if (!tools.some((t) => t.trim() === suggestion)) {
     cfg[field] = [...tools, suggestion];

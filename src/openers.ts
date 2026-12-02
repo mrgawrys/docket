@@ -73,13 +73,17 @@ export type OpenerResult =
   | { argv: string[]; cwd: string }
   | { unavailable: string };
 
+export const noOpenerReason = (verb: string): string =>
+  `no ${verb} opener found on PATH`;
+export const NO_URL_REASON = "no PR url recorded on this entry";
+
 export function buildOpener(
   verb: string,
   resolved: ResolvedOpeners,
   ctx: OpenerContext,
 ): OpenerResult {
   const cmd = resolved[verb];
-  if (!cmd) return { unavailable: `no ${verb} opener found on PATH` };
+  if (!cmd) return { unavailable: noOpenerReason(verb) };
   // A URL verb stays available on a row that never got a checkout — those are
   // exactly the rows whose PR you most want to open.
   const urlVerb = URL_VERBS.has(verb);
@@ -87,7 +91,7 @@ export function buildOpener(
     return { unavailable: ctx.worktree.missing };
   const wt = "path" in ctx.worktree ? ctx.worktree.path : "";
   if (!ctx.url && cmd.some((a) => a.includes("{url}"))) {
-    return { unavailable: "no PR url recorded on this entry" };
+    return { unavailable: NO_URL_REASON };
   }
   if (ctx.base === null && cmd.some((a) => a.includes("{base}"))) {
     return {

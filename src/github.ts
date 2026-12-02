@@ -75,18 +75,17 @@ export interface Threads {
   total: number;
 }
 
-// Review thread resolution is GraphQL-only: `pr view --json` has no field
-// for it. The first 100 threads are enough for any PR a person still reads.
-export function prThreads(
+function prGraphql<T>(
   ctx: GhCtx,
   repo: string,
   number: string,
-): Threads | null {
+  selection: string,
+): T | null {
   const [owner, name] = repo.split("/");
   const query =
     "query($owner:String!,$name:String!,$number:Int!){" +
     "repository(owner:$owner,name:$name){pullRequest(number:$number){" +
-    "reviewThreads(first:100){totalCount nodes{isResolved}}}}}";
+    `${selection}}}}`;
   const out = gh(ctx, [
     "api",
     "graphql",
@@ -101,29 +100,36 @@ export function prThreads(
   ]);
   if (out === null) return null;
   try {
-    const t = (
-      JSON.parse(out) as {
-        data?: {
-          repository?: {
-            pullRequest?: {
-              reviewThreads?: {
-                totalCount?: number;
-                nodes?: { isResolved?: boolean }[];
-              };
-            };
-          };
-        };
-      }
-    ).data?.repository?.pullRequest?.reviewThreads;
-    if (!t) return null;
-    const nodes = t.nodes ?? [];
-    return {
-      total: t.totalCount ?? nodes.length,
-      unresolved: nodes.filter((n) => !n.isResolved).length,
+    const parsed = JSON.parse(out) as {
+      data?: { repository?: { pullRequest?: T } };
     };
+    return parsed.data?.repository?.pullRequest ?? null;
   } catch {
     return null;
   }
+}
+
+// Review thread resolution is GraphQL-only: `pr view --json` has no field
+// for it. The first 100 threads are enough for any PR a person still reads.
+export function prThreads(
+  ctx: GhCtx,
+  repo: string,
+  number: string,
+): Threads | null {
+  const t = prGraphql<{
+    reviewThreads?: { totalCount?: number; nodes?: { isResolved?: boolean }[] };
+  }>(
+    ctx,
+    repo,
+    number,
+    "reviewThreads(first:100){totalCount nodes{isResolved}}",
+  )?.reviewThreads;
+  if (!t) return null;
+  const nodes = t.nodes ?? [];
+  return {
+    total: t.totalCount ?? nodes.length,
+    unresolved: nodes.filter((n) => !n.isResolved).length,
+  };
 }
 
 interface SearchRow {
@@ -135,25 +141,33 @@ interface SearchRow {
   repository: { nameWithOwner: string };
 }
 
-export function searchReviewRequests(ctx: GhCtx, org: string): Candidate[] {
+function searchPrs(
+  ctx: GhCtx,
+  owner: string,
+  filter: string,
+): SearchRow[] | null {
   const out = gh(ctx, [
     "search",
     "prs",
-    "--review-requested=@me",
+    filter,
     "--state=open",
     "--owner",
-    org,
+    owner,
     "--limit",
     "100",
     "--json",
     "number,title,url,isDraft,updatedAt,repository",
   ]);
-  let rows: SearchRow[] | null = null;
+  if (out === null) return null;
   try {
-    if (out !== null) rows = JSON.parse(out) as SearchRow[];
+    return JSON.parse(out) as SearchRow[];
   } catch {
-    // fall through to the failure path
+    return null;
   }
+}
+
+export function searchReviewRequests(ctx: GhCtx, org: string): Candidate[] {
+  const rows = searchPrs(ctx, org, "--review-requested=@me");
   if (rows === null) {
     ctx.log(`gh search failed for org ${org}`);
     return [];
@@ -174,24 +188,7 @@ export function searchReviewRequests(ctx: GhCtx, org: string): Candidate[] {
 // API has no head-ref field, so the branch is fetched separately (prView) for
 // keys the poller has not seen before.
 export function searchMyPrs(ctx: GhCtx, owner: string): Candidate[] {
-  const out = gh(ctx, [
-    "search",
-    "prs",
-    "--author=@me",
-    "--state=open",
-    "--owner",
-    owner,
-    "--limit",
-    "100",
-    "--json",
-    "number,title,url,isDraft,updatedAt,repository",
-  ]);
-  let rows: SearchRow[] | null = null;
-  try {
-    if (out !== null) rows = JSON.parse(out) as SearchRow[];
-  } catch {
-    // fall through to the failure path
-  }
+  const rows = searchPrs(ctx, owner, "--author=@me");
   if (rows === null) {
     ctx.log(`gh search (authored) failed for owner ${owner}`);
     return [];
@@ -276,47 +273,15 @@ export function reviewCommentCounts(
   repo: string,
   number: string,
 ): Map<string, number> | null {
-  const [owner, name] = repo.split("/");
-  const query =
-    "query($owner:String!,$name:String!,$number:Int!){" +
-    "repository(owner:$owner,name:$name){pullRequest(number:$number){" +
-    "reviews(first:100){nodes{id comments{totalCount}}}}}}";
-  const out = gh(ctx, [
-    "api",
-    "graphql",
-    "-f",
-    `query=${query}`,
-    "-F",
-    `owner=${owner}`,
-    "-F",
-    `name=${name}`,
-    "-F",
-    `number=${number}`,
-  ]);
-  if (out === null) return null;
-  try {
-    const nodes =
-      (
-        JSON.parse(out) as {
-          data?: {
-            repository?: {
-              pullRequest?: {
-                reviews?: {
-                  nodes?: { id?: string; comments?: { totalCount?: number } }[];
-                };
-              };
-            };
-          };
-        }
-      ).data?.repository?.pullRequest?.reviews?.nodes ?? [];
-    return new Map(
-      nodes.flatMap((n) =>
-        n.id ? [[n.id, n.comments?.totalCount ?? 0] as const] : [],
-      ),
-    );
-  } catch {
-    return null;
-  }
+  const pr = prGraphql<{
+    reviews?: { nodes?: { id?: string; comments?: { totalCount?: number } }[] };
+  }>(ctx, repo, number, "reviews(first:100){nodes{id comments{totalCount}}}");
+  if (!pr) return null;
+  return new Map(
+    (pr.reviews?.nodes ?? []).flatMap((n) =>
+      n.id ? [[n.id, n.comments?.totalCount ?? 0] as const] : [],
+    ),
+  );
 }
 
 export interface ReviewRequesters {

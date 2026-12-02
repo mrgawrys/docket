@@ -6,7 +6,7 @@ import { render } from "ink-testing-library";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeAuth } from "../src/auth";
+import { loginWarning } from "../src/auth";
 import { paths, readConfigSync } from "../src/config";
 import { resolveOpeners } from "../src/openers";
 import { App, type TuiActions } from "../src/tui/app";
@@ -53,12 +53,7 @@ export async function renderFrames(
   );
   Object.assign(process.env, overlay);
   try {
-    // Mirrors runTui: probe through the claude shim, same warning wording.
-    const auth = claudeAuth(cfg);
-    const authWarning =
-      "ok" in auth && !auth.ok
-        ? `claude is not logged in (${auth.dir}) — run: docket doctor`
-        : undefined;
+    const authWarning = loginWarning(cfg);
     const calls: string[] = [];
     const actions: TuiActions = {
       visit: async (k) => {

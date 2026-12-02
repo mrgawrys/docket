@@ -3,7 +3,7 @@ import type { Config } from "./config";
 import type { DenialGroup } from "./denials";
 import { denialTeaser, TEASER_HEIGHT } from "./denialview";
 import type { Entry, EntryKind } from "./state";
-import type { Summary } from "./summary";
+import { plural, type Summary } from "./summary";
 
 // Wrap here rather than letting the terminal do it: the panel is bounded, and a
 // line it never counted would push the rest of the frame down.
@@ -40,6 +40,23 @@ export function wrapText(text: string, rawWidth: number): string[] {
     push(line);
   }
   return out;
+}
+
+// A mine row with no run yet shows what sync recorded: their verdict, who left
+// it, and what is still open — not a promise of feedback, since a bare
+// approval with every thread resolved has none.
+export function standingAssessment(
+  entry: Entry,
+  fromLog: Assessment,
+): Assessment {
+  if (fromLog.kind !== "none" || !entry.reviewer) return fromLog;
+  const t = entry.threads;
+  const tail = t?.unresolved
+    ? ` — ${plural(t.unresolved, "unresolved thread")}`
+    : t?.total
+      ? " — all threads resolved"
+      : "";
+  return { kind: "text", text: `${entry.status} by ${entry.reviewer}${tail}` };
 }
 
 export interface PanelLine {
