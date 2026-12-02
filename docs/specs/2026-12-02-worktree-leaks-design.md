@@ -45,7 +45,8 @@ differently: `resolveCheckout` calls any `git status` output dirty, and
 - **Unlanded commits are commits no remote branch and no PR head contains** —
   not "HEAD moved since docket made the copy".
 - **The user's own worktree is removed at merge/close** when the check finds
-  nothing to lose. Ignored-path files go with it. Its local branch is deleted
+  nothing to lose. Ignored-path and gitignored files (`.env.local`, builds) go
+  with it — accepted, they are rebuildable. Its local branch is deleted
   too, since the check has just shown every commit on it landed.
 - **Never the main working tree.** Only a linked worktree is ever removed.
 - **Anything kept becomes a to-do, not a notification.** The entry stays
