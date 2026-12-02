@@ -467,19 +467,6 @@ const commands: Record<string, Command> = {
   off,
 };
 
-// Run a verb with its console output captured, so the TUI can show the last
-// line it produced instead of letting it land in the frame.
-const collected = async (
-  fn: (out: Out) => Promise<number>,
-): Promise<ActionResult> => {
-  const lines: string[] = [];
-  const push = (line: string) => {
-    lines.push(line);
-  };
-  const code = await fn({ ok: push, err: push });
-  return { code, message: lines.at(-1) };
-};
-
 async function main(): Promise<number> {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === undefined) {
@@ -497,27 +484,41 @@ async function main(): Promise<number> {
         message: code === 0 ? undefined : `${name} exited ${code}`,
       };
     };
-    // A child for the same reason: removing a worktree is synchronous git.
-    // Chained, so two quick dismisses never race on one clone's worktree lock.
-    const dismissJob = async (key: string): Promise<ActionResult> => {
+    // A verb in a child, reporting its last line: removing a worktree, a PR
+    // lookup and a checkout are all synchronous git or gh.
+    const verbJob = async (
+      verb: string,
+      key: string,
+      note?: string,
+    ): Promise<ActionResult> => {
       const lines: string[] = [];
-      const code = await runLogged(selfArgs("dismiss", key), (l) =>
-        lines.push(l),
-      );
-      return { code, message: lines.at(-1) ?? `dismiss ${key} exited ${code}` };
+      const argv = selfArgs(verb, key, ...(note === undefined ? [] : [note]));
+      const code = await runLogged(argv, (l) => lines.push(l));
+      return { code, message: lines.at(-1) ?? `${verb} ${key} exited ${code}` };
     };
-    let dismissing: Promise<unknown> = Promise.resolve();
+    // Each chained: two quick dismisses would race on one clone's worktree
+    // lock, and two quick starts both pass the live-run check before either
+    // records its run.
+    const chain = () => {
+      let tail: Promise<unknown> = Promise.resolve();
+      return (fn: () => Promise<ActionResult>): Promise<ActionResult> => {
+        const done = tail.then(fn);
+        tail = done.catch(() => {});
+        return done;
+      };
+    };
+    const dismissing = chain();
+    const starting = chain();
     return withCtx(
       (ctx) =>
         runTui(
           ctx,
           {
-            retry: (key) =>
-              collected((out) => retryKey(ctx, key, undefined, out)),
+            retry: (key) => starting(() => verbJob("retry", key)),
             review: (key, note) =>
-              collected((out) => reviewKey(ctx, bareKey(key), note, out)),
+              starting(() => verbJob("review", bareKey(key), note)),
             receive: (key, note) =>
-              collected((out) => receiveKey(ctx, key, note, out)),
+              starting(() => verbJob("receive", key, note)),
             poll: () => job("poll"),
             sync: () => job("sync"),
             // Synchronous git, awaited by the caller: it is local work, and a
@@ -530,9 +531,7 @@ async function main(): Promise<number> {
             },
             dismiss: (key) => {
               setStatus(ctx.paths.statePath, key, "done");
-              const done = dismissing.then(() => dismissJob(key));
-              dismissing = done.catch(() => {});
-              return done;
+              return dismissing(() => verbJob("dismiss", key));
             },
             kill: (key) => killEntry(ctx, key).message,
           },

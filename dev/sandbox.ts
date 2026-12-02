@@ -17,6 +17,8 @@ import { join } from "node:path";
 const GH_SHIM = `#!/usr/bin/env bash
 [ -n "\${GH_CALLS:-}" ] && echo "$* token=\${GH_TOKEN:-}" >>"\$GH_CALLS"
 if [ "$1" = --version ]; then echo "gh version 0.0-test"; exit 0; fi
+# optionally play a slow network, to see what a gh call blocks
+[ -n "\${GH_SLEEP:-}" ] && sleep "\$GH_SLEEP"
 if [ "$1" = auth ] && [ "$2" = status ]; then
   [ "\${GH_AUTH_STATUS_FAIL:-0}" = 1 ] && { echo "not logged in" >&2; exit 1; }
   # real gh writes the human-readable status to stderr, so callers that want
