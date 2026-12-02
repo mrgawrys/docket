@@ -16,6 +16,7 @@ const input = (over: Partial<Parameters<typeof handoffPrompt>[0]> = {}) => ({
   key: "acme/demo#42",
   groups: [group()],
   configPath: "/Users/me/.config/docket/config.json",
+  extrasKey: "extra_allowed_tools",
   extraAllowedTools: ["Bash(gh pr view:*)"],
   effectiveAllowedTools: "Read,Grep,Bash(gh pr view:*)",
   runLogPath: "/Users/me/.local/state/docket/runs/acme-demo-42.jsonl",

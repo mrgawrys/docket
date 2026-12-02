@@ -9,6 +9,7 @@ import {
   claudeBin,
   claudeEnv,
   effectiveReviewPrompt,
+  extraToolsKey,
   ghBin,
   loadConfig,
   permissionMode,
@@ -213,12 +214,6 @@ export async function doctorCommand(
     }
   }
 
-  // Extras run without prompts in the headless review — surface them so the
-  // config's effective allowlist is visible at a glance.
-  if (cfg.extra_allowed_tools?.length) {
-    pass(`extra allowed tools: ${cfg.extra_allowed_tools.length} configured`);
-  }
-
   // Same visibility for env extras: they shape every claude invocation.
   if (cfg.claude_env && Object.keys(cfg.claude_env).length) {
     pass(`claude env extras: ${Object.keys(cfg.claude_env).join(", ")}`);
@@ -294,7 +289,6 @@ export async function doctorCommand(
       }
     }
   };
-  checkSkillEntries(cfg.extra_allowed_tools ?? []);
 
   // claude reads `X:*` as a literal prefix, so a `*` before it never matches
   // and the rule silently allows nothing.
@@ -307,7 +301,23 @@ export async function doctorCommand(
       );
     }
   };
-  checkDeadWildcards("extra_allowed_tools", cfg.extra_allowed_tools ?? []);
+
+  // Extras run without prompts in the headless run — surface them so the
+  // config's effective allowlist is visible at a glance.
+  const checkExtras = (key: ReturnType<typeof extraToolsKey>) => {
+    const entries = cfg[key] ?? [];
+    if (entries.some((t) => !t.trim())) {
+      fail(
+        `${key} has a blank entry`,
+        "remove it — every entry must be a tool rule like Bash(bun test:*)",
+      );
+    } else if (entries.length) {
+      pass(`${key.replaceAll("_", " ")}: ${entries.length} configured`);
+    }
+    checkSkillEntries(entries);
+    checkDeadWildcards(key, entries);
+  };
+  checkExtras(extraToolsKey("review"));
 
   // Only the automatic path is opt-in: `docket receive` and the TUI's R run
   // whatever receive_enabled says, on the same prompt and the same allowlist.
@@ -320,24 +330,7 @@ export async function doctorCommand(
       "remove the key or give it a value; the default receive task runs meanwhile",
     );
   }
-  const blankReceive = (cfg.extra_receive_allowed_tools ?? []).some(
-    (t) => !t.trim(),
-  );
-  if (blankReceive) {
-    fail(
-      "extra_receive_allowed_tools has a blank entry",
-      "remove it — every entry must be a tool rule like Bash(bun test:*)",
-    );
-  } else if (cfg.extra_receive_allowed_tools?.length) {
-    pass(
-      `extra receive allowed tools: ${cfg.extra_receive_allowed_tools.length} configured`,
-    );
-  }
-  checkSkillEntries(cfg.extra_receive_allowed_tools ?? []);
-  checkDeadWildcards(
-    "extra_receive_allowed_tools",
-    cfg.extra_receive_allowed_tools ?? [],
-  );
+  checkExtras(extraToolsKey("mine"));
 
   for (const event of listHooks(p)) {
     const path = join(hooksDir(p), event);

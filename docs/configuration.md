@@ -128,7 +128,8 @@ before accepting is the real gate. Empty = baseline only.
 A `*` inside a `:*` rule is literal: `Bash(gh api repos/*/pulls:*)` matches
 nothing. Wildcard paths take the glob form, bare and with arguments —
 `Bash(gh api repos/*/pulls)` plus `Bash(gh api repos/*/pulls *)` — and
-doctor fails on the dead form. Whatever the allowlist says, every run is
+doctor fails on the dead form, as it does on a blank entry; both checks cover
+`extra_receive_allowed_tools` too. Whatever the allowlist says, every run is
 passed `--disallowedTools` for `gh api`'s write flags (`-X`, `--method`,
 `-f`, `-F`, `--field`, `--raw-field`, `--input`), so a glob `gh api` read
 stays a GET.

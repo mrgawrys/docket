@@ -283,6 +283,29 @@ test("the handoff prompt states the flags as they are now, not as the run froze 
   );
 });
 
+test("a mine row's handoff names the receive extras key, not the review one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "docket-handoff-"));
+  const p = paths({ DOCKET_CONFIG_DIR: dir, DOCKET_STATE_DIR: dir } as any);
+  const r = buildHandoff(
+    { status: "ready", local_path: "/repo", updated_at: "t" },
+    {
+      orgs: [],
+      repos: {},
+      extra_allowed_tools: ["Bash(rg:*)"],
+      extra_receive_allowed_tools: ["Bash(bun test:*)"],
+    },
+    p,
+    "mine:acme/demo#7",
+    [denialGroup()],
+    "mine",
+  );
+  const prompt = (r as { argv: string[] }).argv[1]!;
+  expect(prompt).toContain(
+    'current extra_receive_allowed_tools: ["Bash(bun test:*)"]',
+  );
+  expect(prompt).not.toContain("current extra_allowed_tools");
+});
+
 test("a stale already-allowed flag is not carried into the prompt", () => {
   const dir = mkdtempSync(join(tmpdir(), "docket-handoff-"));
   const p = paths({ DOCKET_CONFIG_DIR: dir, DOCKET_STATE_DIR: dir } as any);

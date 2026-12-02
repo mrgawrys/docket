@@ -181,7 +181,7 @@ export function buildHandoff(
   const prompt = handoffPrompt({
     key,
     // Both flags were frozen when the run finished. The prompt states its own
-    // "current extra_allowed_tools" a few lines further down, so a stale
+    // current extras a few lines further down, so a stale
     // already-allowed would hand claude two contradictory facts.
     groups: groups.map((g) => ({
       ...g,
@@ -189,6 +189,7 @@ export function buildHandoff(
       alreadyAllowed: isAllowed(g.suggestion, cfg, kind),
     })),
     configPath: paths.configPath,
+    extrasKey: extraToolsKey(kind),
     extraAllowedTools: cfg[extraToolsKey(kind)] ?? [],
     effectiveAllowedTools: allowedToolsFor(cfg, kind).join(","),
     runLogPath: logPath,

@@ -11,6 +11,7 @@ export interface HandoffInput {
   key: string; // "org/repo#123", same as the queue and the panel show
   groups: DenialGroup[];
   configPath: string;
+  extrasKey: string; // the config key the run's extras live under
   extraAllowedTools: string[];
   effectiveAllowedTools: string;
   runLogPath: string;
@@ -53,7 +54,7 @@ export function handoffPrompt(input: HandoffInput): string {
   const groupsText = input.groups.map(groupBlock).join("\n");
   const configText =
     `config: ${input.configPath}\n` +
-    `current extra_allowed_tools: ${JSON.stringify(input.extraAllowedTools)}\n` +
+    `current ${input.extrasKey}: ${JSON.stringify(input.extraAllowedTools)}\n` +
     `effective allowlist: ${input.effectiveAllowedTools}`;
   const logLine = input.runLogExists
     ? `run log: ${input.runLogPath}`

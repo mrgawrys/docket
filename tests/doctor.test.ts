@@ -256,6 +256,23 @@ test("doctor: extra_allowed_tools configured → ✓ reports how many", () => {
   expect(r.out).toMatch(/✓.*extra allowed tools: 2/);
 });
 
+test("doctor: a blank extras entry fails for either key", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  sb.writeConfig({
+    orgs: ["testorg"],
+    repos: { "testorg/demo": sb.demoRepo },
+    claude_config_dir: claudeHome(sb, true),
+    extra_allowed_tools: ["Bash(bun test:*)", " "],
+    extra_receive_allowed_tools: [""],
+  });
+  const r = sb.run(["doctor"]);
+  expect(r.code).toBe(1);
+  expect(r.out).toMatch(/✗.*extra_allowed_tools has a blank entry/);
+  expect(r.out).toMatch(/✗.*extra_receive_allowed_tools has a blank entry/);
+  expect(r.out).not.toMatch(/✓.*extra allowed tools/);
+});
+
 test("doctor: claude_env configured → ✓ names the variables", () => {
   const sb = makeSandbox();
   sb.gitInitDemo();
