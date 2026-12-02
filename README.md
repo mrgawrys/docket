@@ -195,7 +195,8 @@ keep the follow-up work on screen until it's done.
 - **Kept worktrees**: a worktree docket would remove but that still holds
   something to lose — commits nothing on GitHub contains, or changes outside
   [`ignore_dirty_paths`](docs/configuration.md#ignore_dirty_paths) — stays,
-  and becomes a to-do saying why. Ticking it removes the worktree.
+  and becomes a to-do saying why. Ticking it removes the worktree, and the
+  branch with it when the to-do says so.
 - **The Finished tab** (`tab`) lists finished PRs with open to-dos. `enter`
   opens claude primed with the PR and its follow-ups; `t` walks the to-dos
   (`enter` ticks one); `a` adds one; `1`–`9` tick directly; `o` opens the first to-do's

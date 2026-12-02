@@ -171,26 +171,30 @@ export function landedShas(
   };
 }
 
-// Remove a worktree, then the branch it carried when one is given. Returns
-// why the worktree is still standing, or null.
+export function deleteBranch(clone: string, branch: string): string | null {
+  const r = git(clone, ["branch", "-D", branch]);
+  return r.ok ? null : lastLine(r.err) || "git branch -D failed";
+}
+
+export type Retired = { error?: string; branchError?: string };
+
 export function retireWorktree(
   clone: string,
   path: string,
   branch?: string,
-): string | null {
+): Retired {
   if (existsSync(path)) {
     const r = git(clone, ["worktree", "remove", "--force", path]);
-    if (!r.ok) return lastLine(r.err) || "git worktree remove failed";
+    if (!r.ok)
+      return { error: lastLine(r.err) || "git worktree remove failed" };
   }
   // before branch -D: git refuses a branch a stale worktree record still holds
   git(clone, ["worktree", "prune"]);
-  if (branch) git(clone, ["branch", "-D", branch]);
-  return null;
+  const branchError = branch ? deleteBranch(clone, branch) : null;
+  return branchError ? { branchError } : {};
 }
 
-// docket created this branch (`worktree add -b`), so it is docket's to delete.
-// Entries from before branch_owned was recorded: an owned checkout that is
-// not a fallback created its branch.
+// Entries from before branch_owned: an owned checkout that is not a fallback created its branch.
 export function ownedBranch(entry: Entry): string | undefined {
   const owns =
     entry.branch_owned ??
@@ -200,8 +204,16 @@ export function ownedBranch(entry: Entry): string | undefined {
   return owns ? entry.branch : undefined;
 }
 
-// The branch a mine entry's worktree takes with it: the one docket created, or
-// whatever the user's own worktree (never in worktrees[]) had checked out.
+export function carries(
+  list: WorktreeInfo[],
+  path: string,
+  branch: string | undefined,
+): boolean {
+  const w = list.find((w) => real(w.path) === real(path));
+  return !!branch && w?.branch === `refs/heads/${branch}`;
+}
+
+// A branch goes with its worktree only while that worktree still has it checked out.
 export function retiredBranch(
   key: string,
   entry: Entry,
@@ -209,10 +221,7 @@ export function retiredBranch(
   list: WorktreeInfo[],
 ): string | undefined {
   if (entryKind(key) !== "mine") return undefined;
-  const carried = list
-    .find((w) => real(w.path) === real(path))
-    ?.branch?.replace(/^refs\/heads\//, "");
-  if (!carried) return undefined;
   const users = !(entry.worktrees ?? []).includes(path);
-  return users || carried === ownedBranch(entry) ? carried : undefined;
+  const branch = users ? entry.branch : ownedBranch(entry);
+  return carries(list, path, branch) ? branch : undefined;
 }

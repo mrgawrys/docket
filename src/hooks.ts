@@ -10,7 +10,12 @@ import {
   timestamp,
   type Entry,
 } from "./state";
-import { listWorktrees, retiredBranch, retireWorktree } from "./worktree";
+import {
+  carries,
+  listWorktrees,
+  retireWorktree,
+  type Retired,
+} from "./worktree";
 
 export const HOOK_EVENTS = ["opened", "merged"] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -35,8 +40,8 @@ export interface Todo {
   link?: string;
   done?: boolean;
   source: "note" | "hook" | "manual" | "cleanup";
-  // A worktree cleanup kept: ticking the to-do removes it.
   worktree?: string;
+  branch?: string;
 }
 
 export interface HookOutput {
@@ -219,31 +224,47 @@ export function withKeptTodos(todos: Todo[], kept: Kept[]): Todo[] {
       .filter((k) => !named.has(k.path))
       .map(
         (k): Todo => ({
-          text: `kept ${k.path} — ${k.why}. Tick to remove the worktree.`,
+          text: `kept ${k.path} — ${k.why}. ${
+            k.byHand
+              ? "Remove it by hand, then tick."
+              : k.branch
+                ? "Tick to remove the worktree and its branch."
+                : "Tick to remove the worktree."
+          }`,
           source: "cleanup",
           worktree: k.path,
+          ...(k.branch ? { branch: k.branch } : {}),
         }),
       ),
   ];
 }
 
-// null once the worktree is gone; otherwise why it is not.
-function retireTodoWorktree(key: string, e: Entry, wt: string): string | null {
+function retireTodoWorktree(e: Entry, wt: string, branch?: string): Retired {
   const clone = e.local_path;
-  if (!clone || !existsSync(clone)) return "no local clone";
-  const branch = retiredBranch(key, e, wt, listWorktrees(clone));
-  return retireWorktree(clone, wt, branch);
+  if (!clone || !existsSync(clone))
+    return existsSync(wt) ? { error: "no local clone" } : {};
+  const still = carries(listWorktrees(clone), wt, branch);
+  return retireWorktree(clone, wt, still ? branch : undefined);
 }
 
 // Tick or untick to-do i (0-based); the last one ticked retires the entry.
-// Ticking a kept worktree's to-do removes the worktree first.
-export function tickTodo(statePath: string, key: string, i: number): string {
+// onlyTick never reopens: a tick queued behind another must not undo it.
+export function tickTodo(
+  statePath: string,
+  key: string,
+  i: number,
+  opts: { onlyTick?: boolean } = {},
+): string {
   const e = loadState(statePath)[key];
   const todo = e?.todos?.[i];
   if (!e || !todo) return `${key}: no to-do ${i + 1}`;
+  if (todo.done && opts.onlyTick) return `already done: ${todo.text}`;
+  let warn = "";
   if (todo.worktree && !todo.done) {
-    const err = retireTodoWorktree(key, e, todo.worktree);
-    if (err) return `could not remove ${todo.worktree}: ${err}`;
+    const r = retireTodoWorktree(e, todo.worktree, todo.branch);
+    if (r.error) return `could not remove ${todo.worktree}: ${r.error}`;
+    if (r.branchError)
+      warn = ` (could not delete branch ${todo.branch}: ${r.branchError})`;
   }
   const todos = toggleTodo(e.todos!, i);
   const left = todos.filter((t) => !t.done).length;
@@ -251,8 +272,8 @@ export function tickTodo(statePath: string, key: string, i: number): string {
     todos,
     ...(left === 0 ? { status: "done" as const } : {}),
   });
-  if (left === 0) return `${key}: all done`;
-  return `${todo.done ? "reopened" : "done"}: ${todo.text}`;
+  if (left === 0) return `${key}: all done${warn}`;
+  return `${todo.done ? "reopened" : "done"}: ${todo.text}${warn}`;
 }
 
 export async function runHook(

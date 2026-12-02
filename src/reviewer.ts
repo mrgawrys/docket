@@ -45,7 +45,8 @@ import {
 import { summaryInstruction } from "./summary";
 import { withKeptTodos } from "./hooks";
 import {
-  git,
+  carries,
+  deleteBranch,
   inspectWorktree,
   landedShas,
   listWorktrees,
@@ -135,17 +136,19 @@ function legacyWorktrees(list: WorktreeInfo[], number: string): string[] {
 }
 
 // A worktree cleanup left standing, and why, in words the user reads.
-export type Kept = { path: string; why: string };
+export type Kept = {
+  path: string;
+  why: string;
+  branch?: string;
+  // git cannot remove it: only the user can
+  byHand?: boolean;
+};
 
 const plural = (n: number, word: string): string =>
   `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // Why a worktree must stay, or null when removing it loses nothing.
-function lossOf(
-  v: WorktreeVerdict | { error: string },
-  fetchError?: string,
-): string | null {
-  if ("error" in v) return `could not inspect it (${v.error})`;
+function lossOf(v: WorktreeVerdict, fetchError?: string): string | null {
   const why: string[] = [];
   if (v.unlanded)
     why.push(
@@ -159,13 +162,14 @@ function lossOf(
   return why.length ? why.join("; ") : null;
 }
 
+// Only while it still has the PR's branch checked out: the user may have moved on in it.
 function userWorktree(entry: Entry, list: WorktreeInfo[]): string | undefined {
   const path = entry.checkout_path;
   if (!path || (entry.worktrees ?? []).includes(path) || !existsSync(path))
     return undefined;
   // index 0 is the clone's main working tree, never removed
   const i = list.findIndex((w) => real(w.path) === real(path));
-  return i > 0 ? path : undefined;
+  return i > 0 && carries(list, path, entry.branch) ? path : undefined;
 }
 
 export type CleanupOpts = {
@@ -207,10 +211,12 @@ export function cleanupEntry(
   if (user)
     targets.push({
       path: user,
-      branch: retiredBranch(key, entry, user, list),
+      branch: entry.branch,
       guarded: true,
     });
 
+  const logBranchError = (branch: string, err: string) =>
+    ctx.log(`${logPrefix} ${key}: could not delete branch ${branch} (${err})`);
   const ignore = ignoreDirtyPaths(ctx.cfg);
   let landed: { shas: string[]; error?: string } | undefined;
   const kept: Kept[] = [];
@@ -220,24 +226,35 @@ export function cleanupEntry(
       landed ??= opts.head
         ? landedShas(clone, opts.head, number)
         : { shas: [] };
-      const why = lossOf(
-        inspectWorktree(t.path, ignore, landed.shas),
-        landed.error,
-      );
+      const v = inspectWorktree(t.path, ignore, landed.shas);
+      const why =
+        "error" in v
+          ? `could not inspect it (${v.error})`
+          : lossOf(v, landed.error);
       if (why) {
         ctx.log(`${logPrefix} ${key}: kept worktree ${t.path} — ${why}`);
-        kept.push({ path: t.path, why });
+        kept.push(
+          "error" in v
+            ? { path: t.path, why, byHand: true }
+            : { path: t.path, why, branch: t.branch },
+        );
         continue;
       }
     }
-    const err = retireWorktree(clone, t.path, t.branch);
-    if (err) {
+    const r = retireWorktree(clone, t.path, t.branch);
+    if (r.error) {
       ctx.log(
-        `${logPrefix} ${key}: could not remove worktree ${t.path} (${err})`,
+        `${logPrefix} ${key}: could not remove worktree ${t.path} (${r.error})`,
       );
-      kept.push({ path: t.path, why: `could not remove it (${err})` });
-    } else if (exists)
-      ctx.log(`${logPrefix} ${key}: removed worktree ${t.path}`);
+      kept.push({
+        path: t.path,
+        why: `could not remove it (${r.error})`,
+        branch: t.branch,
+      });
+      continue;
+    }
+    if (exists) ctx.log(`${logPrefix} ${key}: removed worktree ${t.path}`);
+    if (r.branchError) logBranchError(t.branch!, r.branchError);
   }
 
   // Its worktree removed by hand, the branch docket created is carried by
@@ -247,8 +264,10 @@ export function cleanupEntry(
     owned &&
     !kept.length &&
     !list.some((w) => w.branch === `refs/heads/${owned}`)
-  )
-    git(clone, ["branch", "-D", owned]);
+  ) {
+    const err = deleteBranch(clone, owned);
+    if (err) logBranchError(owned, err);
+  }
 
   if (kept.length)
     updateEntry(ctx.paths.statePath, key, (e) => ({

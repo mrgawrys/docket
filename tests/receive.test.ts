@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   ALLOWED_TOOLS,
@@ -631,9 +638,10 @@ test("a dirty checkout of docket's own blocks the run, and dismissing it leaves 
   expect(kept.status).toBe("finished");
   expect(kept.todos).toEqual([
     {
-      text: `kept ${e.checkout_path} — 1 uncommitted change; commit or drop them. Tick to remove the worktree.`,
+      text: `kept ${e.checkout_path} — 1 uncommitted change; commit or drop them. Tick to remove the worktree and its branch.`,
       source: "cleanup",
       worktree: e.checkout_path,
+      branch: "feature",
     },
   ]);
 
@@ -800,12 +808,20 @@ test("a checkout git can no longer read is kept, and the to-do names the error",
   const todo = sb.state()["mine:testorg/demo#7"].todos[0];
   expect(todo.text).toContain("could not inspect it (");
   expect(todo.text).toContain("not a git repository");
+  expect(todo.text).toEndWith("Remove it by hand, then tick.");
 
   // git refuses to remove what it does not know: the to-do stays open
   expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toStartWith(
     `could not remove ${stale}: `,
   );
   expect(sb.state()["mine:testorg/demo#7"].todos[0].done).toBeUndefined();
+
+  // removed by hand, there is nothing left to remove: the tick goes through
+  rmSync(stale, { recursive: true });
+  expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toBe(
+    "mine:testorg/demo#7: all done",
+  );
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
 });
 
 test("a newly discovered PR does not re-address the feedback it arrived with", async () => {
@@ -971,9 +987,10 @@ test("a closed PR's worktree with a scratch file is kept as a to-do; ticking it 
   expect(e.done_reason).toBe("closed");
   expect(e.todos).toEqual([
     {
-      text: `kept ${wt} — 1 uncommitted change; commit or drop them. Tick to remove the worktree.`,
+      text: `kept ${wt} — 1 uncommitted change; commit or drop them. Tick to remove the worktree and its branch.`,
       source: "cleanup",
       worktree: wt,
+      branch: "feature",
     },
   ]);
 
@@ -1023,4 +1040,62 @@ test("dismiss never touches the user's own worktree, the PR may still be open", 
     "dismissed mine:testorg/demo#7",
   );
   expect(existsSync(wt)).toBe(true);
+});
+
+const userWorktreeEntry = (clone: string, wt: string, over = {}) => ({
+  "mine:testorg/demo#7": {
+    status: "open",
+    branch: "feature",
+    local_path: clone,
+    checkout_path: realpathSync(wt),
+    hooks: {},
+    updated_at: "2026-01-01T00:00:00Z",
+    ...over,
+  },
+});
+
+test("merge leaves the user's worktree alone once it is on another branch", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", wt, "feature");
+  // the user reuses the directory for the next task
+  git(wt, "switch", "-qc", "next-task");
+  sb.writeState(userWorktreeEntry(clone, wt));
+  expect(
+    sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) }).code,
+  ).toBe(0);
+  expect(existsSync(wt)).toBe(true);
+  expect(git(wt, "branch", "--show-current")).toBe("next-task");
+  expect(git(clone, "branch", "--list", "feature")).toContain("feature");
+  const e = sb.state()["mine:testorg/demo#7"];
+  expect(e.status).toBe("done");
+  expect(e.todos).toBeUndefined();
+});
+
+test("merge leaves the user's detached worktree alone", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", "--detach", wt, "origin/feature");
+  sb.writeState(userWorktreeEntry(clone, wt));
+  sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) });
+  expect(existsSync(wt)).toBe(true);
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
+});
+
+test("a branch that cannot be deleted is logged", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", wt, "feature");
+  // a second checkout of the branch: git refuses to delete it
+  git(clone, "worktree", "add", "-qf", join(sb.tmp, "other-wt"), "feature");
+  sb.writeState(userWorktreeEntry(clone, wt));
+  sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) });
+  expect(existsSync(wt)).toBe(false);
+  expect(git(clone, "branch", "--list", "feature")).toContain("feature");
+  expect(readFileSync(sb.logPath, "utf8")).toContain(
+    "SYNC mine:testorg/demo#7: could not delete branch feature (",
+  );
 });
