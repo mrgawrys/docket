@@ -172,6 +172,10 @@ export function landedShas(
 }
 
 export function deleteBranch(clone: string, branch: string): string | null {
+  if (
+    !git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok
+  )
+    return null;
   const r = git(clone, ["branch", "-D", branch]);
   return r.ok ? null : lastLine(r.err) || "git branch -D failed";
 }
@@ -213,7 +217,6 @@ export function carries(
   return !!branch && w?.branch === `refs/heads/${branch}`;
 }
 
-// A branch goes with its worktree only while that worktree still has it checked out.
 export function retiredBranch(
   key: string,
   entry: Entry,

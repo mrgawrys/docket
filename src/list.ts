@@ -211,7 +211,9 @@ export function buildHandoff(
 // whether that lands in a status line or on stdout.
 // Done would hide an open worktree to-do for good, so the entry stays in Finished.
 export function dismissKey(ctx: Ctx, key: string): string {
-  setStatus(ctx.paths.statePath, key, "done");
+  const before = loadState(ctx.paths.statePath)[key];
+  if (!before || !openWorktreeTodos(before).length)
+    setStatus(ctx.paths.statePath, key, "done");
   cleanupEntry(ctx, key, "DISMISS");
   const e = loadState(ctx.paths.statePath)[key];
   const open = e ? openWorktreeTodos(e).length : 0;

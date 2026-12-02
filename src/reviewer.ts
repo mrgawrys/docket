@@ -140,7 +140,7 @@ export type Kept = {
   path: string;
   why: string;
   branch?: string;
-  // git cannot remove it: only the user can
+  // git could not inspect it, so nothing vouches that removing it is safe
   byHand?: boolean;
 };
 
