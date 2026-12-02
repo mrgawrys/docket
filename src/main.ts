@@ -36,7 +36,7 @@ import { visitEntry } from "./visit";
 import { runTui, type ActionResult } from "./tui/app";
 import { childOwnsTerminal } from "./tui/suspend";
 import { handledKey, reportKey } from "./report";
-import { tickTodo } from "./hooks";
+import { openWorktreeTodos, tickTodo } from "./hooks";
 import { hooksCommand } from "./hookscmd";
 import { promptCommand } from "./wizard/prompt";
 import { resolveConfig } from "./wizard/trigger";
@@ -546,7 +546,9 @@ async function main(): Promise<number> {
               return r.ok ? { path: r.path } : { reason: r.reason };
             },
             dismiss: (key) => {
-              setStatus(ctx.paths.statePath, key, "done");
+              const e = loadState(ctx.paths.statePath)[key];
+              if (e && !openWorktreeTodos(e).length)
+                setStatus(ctx.paths.statePath, key, "done");
               return removing(() => verbJob("dismiss", key));
             },
             tick: (key, i) =>

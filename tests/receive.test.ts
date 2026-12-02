@@ -632,7 +632,9 @@ test("a dirty checkout of docket's own blocks the run, and dismissing it leaves 
 
   // the uncommitted change is something to lose: kept, as a to-do
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
-  expect(d.out).toContain(`kept ${e.checkout_path}`);
+  expect(d.out.trim()).toBe(
+    "mine:testorg/demo#7: 1 worktree to-do still open — tick to remove",
+  );
   expect(existsSync(e.checkout_path)).toBe(true);
   const kept = sb.state()["mine:testorg/demo#7"];
   expect(kept.status).toBe("finished");
@@ -736,10 +738,13 @@ test("dismiss keeps a fallback the run committed in, and says so", async () => {
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`kept ${e.checkout_path}`);
+  expect(d.out.trim()).toBe(
+    "mine:testorg/demo#7: 1 worktree to-do still open — tick to remove",
+  );
   expect(existsSync(e.checkout_path)).toBe(true);
-  expect(sb.state()["mine:testorg/demo#7"].todos[0].text).toContain(
-    "1 commit never landed; cherry-pick or drop them",
+  // a detached copy carries no branch for the tick to take
+  expect(sb.state()["mine:testorg/demo#7"].todos[0].text).toEndWith(
+    "1 commit never landed; cherry-pick or drop them. Tick to remove the worktree.",
   );
   // the point of a detached copy: the author reaches the commit from the clone
   expect(git(clone, "cat-file", "-t", fixSha)).toBe("commit");
@@ -777,7 +782,9 @@ test("a fallback's commits survive a later run that resolved in place", async ()
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`kept ${fallbackPath}`);
+  expect(d.out.trim()).toBe(
+    "mine:testorg/demo#7: 1 worktree to-do still open — tick to remove",
+  );
   expect(existsSync(fallbackPath)).toBe(true);
   expect(git(clone, "cat-file", "-t", fixSha)).toBe("commit");
 });
@@ -803,7 +810,9 @@ test("a checkout git can no longer read is kept, and the to-do names the error",
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`kept ${stale}`);
+  expect(d.out.trim()).toBe(
+    "mine:testorg/demo#7: 1 worktree to-do still open — tick to remove",
+  );
   expect(existsSync(stale)).toBe(true);
   const todo = sb.state()["mine:testorg/demo#7"].todos[0];
   expect(todo.text).toContain("could not inspect it (");
@@ -1090,6 +1099,26 @@ test("merge leaves the user's detached worktree alone", () => {
   sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) });
   expect(existsSync(wt)).toBe(true);
   expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
+});
+
+test("x on a Finished row keeps it there while a worktree to-do is open", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", wt, "feature");
+  writeFileSync(join(wt, "scratch.md"), "notes\n");
+  sb.writeState(userWorktreeEntry(clone, wt));
+  sb.run(["sync"], { GH_PR_MINE_JSON: over("CLOSED", headSha) });
+  const before = sb.state()["mine:testorg/demo#7"];
+  expect(before.status).toBe("finished");
+
+  expect(sb.run(["dismiss", "mine:testorg/demo#7"]).out.trim()).toBe(
+    "mine:testorg/demo#7: 1 worktree to-do still open — tick to remove",
+  );
+  const e = sb.state()["mine:testorg/demo#7"];
+  expect(e.status).toBe("finished");
+  expect(e.todos).toEqual(before.todos);
+  expect(existsSync(wt)).toBe(true);
 });
 
 test("a branch that cannot be deleted is logged", () => {

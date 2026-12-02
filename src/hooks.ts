@@ -197,6 +197,9 @@ export function mergeTodos(
 export const openTodos = (e: Entry): Todo[] =>
   (e.todos ?? []).filter((t) => !t.done);
 
+export const openWorktreeTodos = (e: Entry): Todo[] =>
+  openTodos(e).filter((t) => t.worktree);
+
 export function toggleTodo(todos: Todo[], i: number): Todo[] {
   return todos.map((t, j) => (j === i ? { ...t, done: !t.done } : t));
 }

@@ -10,6 +10,7 @@ import {
 } from "./config";
 import { isAllowed, isWriteShaped, type DenialGroup } from "./denials";
 import { handoffPrompt } from "./handoff";
+import { openWorktreeTodos } from "./hooks";
 import { cleanupEntry, type Ctx } from "./reviewer";
 import {
   bareKey,
@@ -208,11 +209,15 @@ export function buildHandoff(
 // Both of these are driven from the TUI, where console output is displaced
 // above the frame — so they report by returning, and the caller decides
 // whether that lands in a status line or on stdout.
+// Done would hide an open worktree to-do for good, so the entry stays in Finished.
 export function dismissKey(ctx: Ctx, key: string): string {
   setStatus(ctx.paths.statePath, key, "done");
-  const kept = cleanupEntry(ctx, key, "DISMISS");
-  if (!kept.length) return `dismissed ${key}`;
-  return `dismissed ${key} — kept ${kept.map((k) => k.path).join(", ")}; its to-dos are in Finished`;
+  cleanupEntry(ctx, key, "DISMISS");
+  const e = loadState(ctx.paths.statePath)[key];
+  const open = e ? openWorktreeTodos(e).length : 0;
+  if (!open) return `dismissed ${key}`;
+  if (e!.status !== "finished") setStatus(ctx.paths.statePath, key, "finished");
+  return `${key}: ${open} worktree to-do${open === 1 ? "" : "s"} still open — tick to remove`;
 }
 
 export function killEntry(
