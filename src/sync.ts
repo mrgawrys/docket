@@ -6,7 +6,6 @@ import {
   type PrMineInfo,
 } from "./github";
 import {
-  addKeptTodos,
   fireEvent,
   isDue,
   mergeTodos,
@@ -360,24 +359,27 @@ async function fireMerged(
 }
 
 // The PR is over: retire what it left on disk, then mark the entry done — or
-// finished, while to-dos remain. A worktree kept for what it would lose
-// becomes one of those to-dos: the entry is about to leave every list the
-// user looks at.
+// finished, while to-dos remain.
 async function retire(
   ctx: Ctx,
   key: string,
   reason: "merged" | "closed",
   head?: string,
 ): Promise<void> {
-  const kept = cleanupEntry(ctx, key, "SYNC", { userWorktree: true, head });
-  if (kept.length) addKeptTodos(ctx.paths.statePath, key, kept);
-  const e = loadState(ctx.paths.statePath)[key];
-  if (e && (reason === "merged" || kept.length) && openTodos(e).length)
-    patchEntry(ctx.paths.statePath, key, {
-      status: "finished",
-      done_reason: reason,
-    });
-  else markDone(ctx.paths.statePath, key, reason);
+  const kept = cleanupEntry(ctx, key, "SYNC", {
+    userWorktree: true,
+    head,
+    reason,
+  });
+  if (!kept.length) {
+    const e = loadState(ctx.paths.statePath)[key];
+    if (e && reason === "merged" && openTodos(e).length)
+      patchEntry(ctx.paths.statePath, key, {
+        status: "finished",
+        done_reason: reason,
+      });
+    else markDone(ctx.paths.statePath, key, reason);
+  }
   ctx.log(
     `SYNC ${key}: PR ${reason} — marked ${loadState(ctx.paths.statePath)[key]?.status ?? "done"}`,
   );

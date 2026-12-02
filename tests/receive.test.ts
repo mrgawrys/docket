@@ -637,10 +637,14 @@ test("a dirty checkout of docket's own blocks the run, and dismissing it leaves 
     },
   ]);
 
+  expect(git(clone, "branch", "--list", "feature")).toContain("feature");
+
+  // ticking removes the copy and the branch docket created with it
   expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toBe(
     "mine:testorg/demo#7: all done",
   );
   expect(existsSync(e.checkout_path)).toBe(false);
+  expect(git(clone, "branch", "--list", "feature")).toBe("");
   expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
 });
 
@@ -977,6 +981,7 @@ test("a closed PR's worktree with a scratch file is kept as a to-do; ticking it 
     "mine:testorg/demo#7: all done",
   );
   expect(existsSync(wt)).toBe(false);
+  expect(git(clone, "branch", "--list", "feature")).toBe("");
 });
 
 test("merge never removes the clone's main working tree, even with the branch checked out", () => {

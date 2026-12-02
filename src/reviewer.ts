@@ -6,7 +6,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeSync,
 } from "node:fs";
@@ -30,7 +29,6 @@ import { denialGroups, type DenialGroup } from "./denials";
 import type { GhCtx } from "./github";
 import type { Logger } from "./log";
 import { notify } from "./notify";
-import { runGit } from "./openers";
 import { selfArgs, selfCommand } from "./proc";
 import { parseRunEvent, tailLines } from "./runlog";
 import {
@@ -45,11 +43,17 @@ import {
   type Entry,
 } from "./state";
 import { summaryInstruction } from "./summary";
+import { withKeptTodos } from "./hooks";
 import {
+  git,
   inspectWorktree,
   landedShas,
-  parseWorktrees,
+  listWorktrees,
+  ownedBranch,
   pickReviewWorktrees,
+  real,
+  retiredBranch,
+  retireWorktree,
   type WorktreeInfo,
   type WorktreeVerdict,
 } from "./worktree";
@@ -123,16 +127,11 @@ function prHeadSha(
   }
 }
 
-const listWorktrees = (clone: string): WorktreeInfo[] =>
-  parseWorktrees(runGit(["worktree", "list", "--porcelain"], clone) ?? "");
-
 // Legacy/orphan fallback for entries written before we recorded worktree paths:
 // match any registered worktree named pr-<number> (the old convention, and the
 // native `.claude/worktrees/pr-N` layout).
-function legacyWorktrees(clone: string, number: string): string[] {
-  return listWorktrees(clone)
-    .map((w) => w.path)
-    .filter((p) => basename(p) === `pr-${number}`);
+function legacyWorktrees(list: WorktreeInfo[], number: string): string[] {
+  return list.map((w) => w.path).filter((p) => basename(p) === `pr-${number}`);
 }
 
 // A worktree cleanup left standing, and why, in words the user reads.
@@ -147,100 +146,26 @@ function lossOf(
   fetchError?: string,
 ): string | null {
   if ("error" in v) return `could not inspect it (${v.error})`;
-  const why = [
-    ...(v.unlanded
-      ? [
-          `${plural(v.unlanded, "commit")} never landed; cherry-pick or drop them` +
-            (fetchError ? ` (${fetchError})` : ""),
-        ]
-      : []),
-    ...(v.changes.length
-      ? [
-          `${plural(v.changes.length, "uncommitted change")}; commit or drop them`,
-        ]
-      : []),
-  ];
+  const why: string[] = [];
+  if (v.unlanded)
+    why.push(
+      `${plural(v.unlanded, "commit")} never landed; cherry-pick or drop them` +
+        (fetchError ? ` (${fetchError})` : ""),
+    );
+  if (v.changes.length)
+    why.push(
+      `${plural(v.changes.length, "uncommitted change")}; commit or drop them`,
+    );
   return why.length ? why.join("; ") : null;
 }
 
-// What decides whether a mine entry's worktrees hold anything to lose.
-type Guard = { ignore: string[]; landed: string[]; fetchError?: string };
-
-// Remove one worktree, or say what it left standing. Under a guard, one
-// holding anything to lose is kept rather than removed.
-function removeWorktree(
-  ctx: Ctx,
-  clone: string,
-  wt: string,
-  guard: Guard | undefined,
-  key: string,
-  logPrefix: string,
-): Kept | null {
-  if (!existsSync(wt)) return null; // already gone; prune will drop the admin record
-  if (guard) {
-    const why = lossOf(
-      inspectWorktree(wt, guard.ignore, guard.landed),
-      guard.fetchError,
-    );
-    if (why) {
-      ctx.log(`${logPrefix} ${key}: kept worktree ${wt} — ${why}`);
-      return { path: wt, why };
-    }
-  }
-  const p = Bun.spawnSync(
-    ["git", "-C", clone, "worktree", "remove", "--force", wt],
-    { stderr: "pipe" },
-  );
-  const err = p.stderr.toString();
-  appendFileSync(ctx.paths.logPath, err);
-  ctx.log(
-    p.exitCode === 0
-      ? `${logPrefix} ${key}: removed worktree ${wt}`
-      : `${logPrefix} ${key}: could not remove worktree ${wt}`,
-  );
-  if (p.exitCode === 0) return null;
-  const last = err.trim().split("\n").at(-1);
-  return { path: wt, why: `could not remove it${last ? ` (${last})` : ""}` };
-}
-
-function deleteBranch(
-  ctx: Ctx,
-  clone: string,
-  branch: string,
-  key: string,
-  logPrefix: string,
-): void {
-  const d = Bun.spawnSync(["git", "-C", clone, "branch", "-D", branch], {
-    stderr: "pipe",
-  });
-  if (d.exitCode === 0)
-    ctx.log(`${logPrefix} ${key}: deleted branch ${branch}`);
-}
-
-// The user's own linked worktree of the PR branch — never the clone's main
-// working tree — and its branch with it, once it holds nothing to lose.
-function removeUserWorktree(
-  ctx: Ctx,
-  clone: string,
-  entry: Entry,
-  guard: Guard,
-  key: string,
-  logPrefix: string,
-): Kept | null {
+function userWorktree(entry: Entry, list: WorktreeInfo[]): string | undefined {
   const path = entry.checkout_path;
   if (!path || (entry.worktrees ?? []).includes(path) || !existsSync(path))
-    return null;
-  const real = realpathSync(path);
-  const list = listWorktrees(clone);
-  const i = list.findIndex(
-    (w) => existsSync(w.path) && realpathSync(w.path) === real,
-  );
-  if (i <= 0) return null; // not a worktree of this clone, or its main one
-  const kept = removeWorktree(ctx, clone, path, guard, key, logPrefix);
-  if (kept) return kept;
-  const branch = list[i]!.branch?.replace(/^refs\/heads\//, "");
-  if (branch) deleteBranch(ctx, clone, branch, key, logPrefix);
-  return null;
+    return undefined;
+  // index 0 is the clone's main working tree, never removed
+  const i = list.findIndex((w) => real(w.path) === real(path));
+  return i > 0 ? path : undefined;
 }
 
 export type CleanupOpts = {
@@ -248,13 +173,17 @@ export type CleanupOpts = {
   userWorktree?: boolean;
   // The PR's final head, which counts as landed.
   head?: string;
+  // Recorded as done_reason when something is kept.
+  reason?: "merged" | "closed";
 };
+
+type Target = { path: string; branch?: string; guarded: boolean };
 
 // Retire an entry's on-disk artifacts: its run log and the worktree(s) the
 // review created — by their recorded absolute paths, wherever the agent put
 // them, falling back to the pr-<number> convention for legacy entries.
-// Returns the worktrees still standing: the log records them, but only a
-// caller can put them somewhere the user is actually looking.
+// Each worktree left standing becomes a to-do and the entry `finished`, so it
+// stays where the user looks; the caller gets them back for its own message.
 export function cleanupEntry(
   ctx: Ctx,
   key: string,
@@ -267,50 +196,76 @@ export function cleanupEntry(
   const clone = entry?.local_path;
   if (!entry || !clone || !existsSync(clone)) return [];
   const mine = entryKind(key) === "mine";
+  const list = listWorktrees(clone);
 
   const recorded = entry.worktrees ?? [];
   // The pr-<number> fallback exists for review entries written before paths
-  // were recorded. A mine entry's checkout may be the user's own worktree —
-  // only what worktrees[] records (docket-created) is removed without asking
-  // whether it is the user's.
-  const targets =
-    recorded.length || mine ? recorded : legacyWorktrees(clone, number);
+  // were recorded; a mine entry's checkout may be the user's own worktree.
+  const paths =
+    recorded.length || mine ? recorded : legacyWorktrees(list, number);
   // A review's worktree is the agent's scratch copy; a mine entry's copies
   // may hold a run's commits or the user's work.
-  let guard: Guard | undefined;
-  if (mine) {
-    const landed = opts.head
-      ? landedShas(clone, opts.head, number)
-      : { shas: [] };
-    guard = {
-      ignore: ignoreDirtyPaths(ctx.cfg),
-      landed: landed.shas,
-      fetchError: landed.error,
-    };
+  const targets: Target[] = paths.map((path) => ({
+    path,
+    branch: retiredBranch(key, entry, path, list),
+    guarded: mine,
+  }));
+  const user =
+    mine && opts.userWorktree ? userWorktree(entry, list) : undefined;
+  if (user)
+    targets.push({
+      path: user,
+      branch: retiredBranch(key, entry, user, list),
+      guarded: true,
+    });
+
+  const ignore = ignoreDirtyPaths(ctx.cfg);
+  let landed: { shas: string[]; error?: string } | undefined;
+  const kept: Kept[] = [];
+  for (const t of targets) {
+    const exists = existsSync(t.path);
+    if (t.guarded && exists) {
+      landed ??= opts.head
+        ? landedShas(clone, opts.head, number)
+        : { shas: [] };
+      const why = lossOf(
+        inspectWorktree(t.path, ignore, landed.shas),
+        landed.error,
+      );
+      if (why) {
+        ctx.log(`${logPrefix} ${key}: kept worktree ${t.path} — ${why}`);
+        kept.push({ path: t.path, why });
+        continue;
+      }
+    }
+    const err = retireWorktree(clone, t.path, t.branch);
+    if (err) {
+      ctx.log(
+        `${logPrefix} ${key}: could not remove worktree ${t.path} (${err})`,
+      );
+      kept.push({ path: t.path, why: `could not remove it (${err})` });
+    } else if (exists)
+      ctx.log(`${logPrefix} ${key}: removed worktree ${t.path}`);
   }
-  const kept = targets
-    .map((wt) => removeWorktree(ctx, clone, wt, guard, key, logPrefix))
-    .filter((k) => k !== null);
 
-  // A checkout docket created also created its branch (`worktree add -b`), and
-  // `worktree remove` leaves that ref behind — which sends every later receive
-  // for the same PR to a fallback. A fallback is detached and created none.
-  // Entries from before branch_owned was recorded: an owned checkout that is
-  // not a fallback created its branch.
-  const ownsBranch =
-    entry.branch_owned ??
-    (!!entry.checkout_path &&
-      recorded.includes(entry.checkout_path) &&
-      !entry.checkout_fallback);
-  if (mine && entry.branch && ownsBranch && !kept.length)
-    deleteBranch(ctx, clone, entry.branch, key, logPrefix);
+  // Its worktree removed by hand, the branch docket created is carried by
+  // nothing — and would send every later receive to a fallback.
+  const owned = mine ? ownedBranch(entry) : undefined;
+  if (
+    owned &&
+    !kept.length &&
+    !list.some((w) => w.branch === `refs/heads/${owned}`)
+  )
+    git(clone, ["branch", "-D", owned]);
 
-  if (guard && opts.userWorktree) {
-    const k = removeUserWorktree(ctx, clone, entry, guard, key, logPrefix);
-    if (k) kept.push(k);
-  }
-
-  Bun.spawnSync(["git", "-C", clone, "worktree", "prune"], { stderr: "pipe" });
+  if (kept.length)
+    updateEntry(ctx.paths.statePath, key, (e) => ({
+      ...(e ?? entry),
+      todos: withKeptTodos(e?.todos ?? [], kept),
+      status: "finished",
+      ...(opts.reason ? { done_reason: opts.reason } : {}),
+      updated_at: timestamp(),
+    }));
   return kept;
 }
 

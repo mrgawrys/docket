@@ -10,6 +10,7 @@ import {
   timestamp,
   type Entry,
 } from "./state";
+import { listWorktrees, retiredBranch, retireWorktree } from "./worktree";
 
 export const HOOK_EVENTS = ["opened", "merged"] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -208,41 +209,30 @@ export function addTodo(statePath: string, key: string, text: string): string {
 }
 
 // Each kept worktree as a to-do, except one an open to-do already names.
-export function addKeptTodos(
-  statePath: string,
-  key: string,
-  kept: Kept[],
-): void {
-  const cur = loadState(statePath)[key]?.todos ?? [];
+export function withKeptTodos(todos: Todo[], kept: Kept[]): Todo[] {
   const named = new Set(
-    cur.filter((t) => !t.done && t.worktree).map((t) => t.worktree),
+    todos.filter((t) => !t.done && t.worktree).map((t) => t.worktree),
   );
-  const fresh = kept
-    .filter((k) => !named.has(k.path))
-    .map(
-      (k): Todo => ({
-        text: `kept ${k.path} — ${k.why}. Tick to remove the worktree.`,
-        source: "cleanup",
-        worktree: k.path,
-      }),
-    );
-  if (fresh.length) patchEntry(statePath, key, { todos: [...cur, ...fresh] });
+  return [
+    ...todos,
+    ...kept
+      .filter((k) => !named.has(k.path))
+      .map(
+        (k): Todo => ({
+          text: `kept ${k.path} — ${k.why}. Tick to remove the worktree.`,
+          source: "cleanup",
+          worktree: k.path,
+        }),
+      ),
+  ];
 }
 
 // null once the worktree is gone; otherwise why it is not.
-function removeKeptWorktree(
-  clone: string | undefined,
-  wt: string,
-): string | null {
+function retireTodoWorktree(key: string, e: Entry, wt: string): string | null {
+  const clone = e.local_path;
   if (!clone || !existsSync(clone)) return "no local clone";
-  const p = Bun.spawnSync(
-    existsSync(wt)
-      ? ["git", "-C", clone, "worktree", "remove", "--force", wt]
-      : ["git", "-C", clone, "worktree", "prune"],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (p.exitCode === 0) return null;
-  return p.stderr.toString().trim().split("\n").at(-1) || "git failed";
+  const branch = retiredBranch(key, e, wt, listWorktrees(clone));
+  return retireWorktree(clone, wt, branch);
 }
 
 // Tick or untick to-do i (0-based); the last one ticked retires the entry.
@@ -252,7 +242,7 @@ export function tickTodo(statePath: string, key: string, i: number): string {
   const todo = e?.todos?.[i];
   if (!e || !todo) return `${key}: no to-do ${i + 1}`;
   if (todo.worktree && !todo.done) {
-    const err = removeKeptWorktree(e.local_path, todo.worktree);
+    const err = retireTodoWorktree(key, e, todo.worktree);
     if (err) return `could not remove ${todo.worktree}: ${err}`;
   }
   const todos = toggleTodo(e.todos!, i);

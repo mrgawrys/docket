@@ -10,7 +10,6 @@ import {
 } from "./config";
 import { isAllowed, isWriteShaped, type DenialGroup } from "./denials";
 import { handoffPrompt } from "./handoff";
-import { addKeptTodos } from "./hooks";
 import { cleanupEntry, type Ctx } from "./reviewer";
 import {
   bareKey,
@@ -213,8 +212,6 @@ export function dismissKey(ctx: Ctx, key: string): string {
   setStatus(ctx.paths.statePath, key, "done");
   const kept = cleanupEntry(ctx, key, "DISMISS");
   if (!kept.length) return `dismissed ${key}`;
-  addKeptTodos(ctx.paths.statePath, key, kept);
-  setStatus(ctx.paths.statePath, key, "finished");
   return `dismissed ${key} — kept ${kept.map((k) => k.path).join(", ")}; its to-dos are in Finished`;
 }
 
