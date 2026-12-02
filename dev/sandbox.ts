@@ -11,7 +11,8 @@ import { join } from "node:path";
 // GH_MINE_SEARCH_JSON, GH_PR_MINE_JSON, GH_PR_HOOK_JSON, GH_PR_HEADREF_JSON, GH_THREADS_JSON,
 // GH_REVIEW_COMMENTS_JSON,
 // CLAUDE_FAIL, CLAUDE_EMIT_DENIAL, CLAUDE_LOGGED_OUT, CLAUDE_AGENTS_JSON,
-// CLAUDE_AGENTS_FAIL, CLAUDE_BG_ID, CLAUDE_BG_FAIL, CLAUDE_WATCH_PATH. The gh shim logs every
+// CLAUDE_AGENTS_FAIL, CLAUDE_AGENTS_SLEEP, CLAUDE_ATTACH_EXIT, CLAUDE_BG_ID, CLAUDE_BG_FAIL,
+// CLAUDE_WATCH_PATH. The gh shim logs every
 // invocation (with the GH_TOKEN it saw) to GH_CALLS; the claude shim records
 // its calls, the prompt, CLAUDE_CONFIG_DIR, and the state of testorg/demo#7 at
 // call time.
@@ -127,6 +128,7 @@ case "$1" in agents|attach|stop|rm|--bg)
 esac
 if [ "$1" = agents ]; then
   [ "\${CLAUDE_AGENTS_FAIL:-0}" = 1 ] && { echo "error: unknown command 'agents'" >&2; exit 1; }
+  [ -n "\${CLAUDE_AGENTS_SLEEP:-}" ] && sleep "\$CLAUDE_AGENTS_SLEEP"
   printf '%s\\n' "\${CLAUDE_AGENTS_JSON:-[]}"
   exit 0
 fi
@@ -140,7 +142,7 @@ if [ "$1" = --bg ]; then
 fi
 if [ "$1" = stop ]; then echo "stopped $2"; exit 0; fi
 if [ "$1" = rm ]; then echo "removed $2"; exit 0; fi
-[ "$1" = attach ] && exit 0
+[ "$1" = attach ] && exit "\${CLAUDE_ATTACH_EXIT:-0}"
 # the auth probe is not a review run — it must not land in CLAUDE_CALLS
 if [ "$1" = auth ] && [ "$2" = status ]; then
   if [ "\${CLAUDE_LOGGED_OUT:-0}" = 1 ]; then

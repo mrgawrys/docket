@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Agent } from "../src/agents";
 import {
@@ -18,6 +18,18 @@ test("isCtrlC: both encodings, anywhere in the chunk", () => {
   expect(isCtrlC("\x1b[99;5:1u")).toBe(0);
   expect(isCtrlC("hello\x03world")).toBe(5);
   expect(isCtrlC("ab\x1b[99;5u")).toBe(2);
+});
+
+test("isCtrlC: a non-Latin layout's alternate-key report is a Ctrl+C", () => {
+  expect(isCtrlC("\x1b[1089::99;5u")).toBe(0);
+  expect(isCtrlC("x\x1b[1089::99;5:1u")).toBe(1);
+  expect(isCtrlC("\x1b[1089::99;6u")).toBe(-1);
+});
+
+test("splitInput: an alternate-key Ctrl+C split across reads still leaves", () => {
+  const first = splitInput("ab\x1b[1089::");
+  expect(first).toEqual({ forward: "ab", leave: false, hold: "\x1b[1089::" });
+  expect(splitInput(`${first.hold}99;5u`).leave).toBe(true);
 });
 
 test("isCtrlC: near-misses are not a Ctrl+C", () => {
@@ -84,7 +96,6 @@ test("chooseSession: a live agent on agent_session comes first", () => {
     kind: "attach",
     id: "abcd1234",
     sessionId: "bg",
-    cwd: "/r",
   });
 });
 
@@ -131,7 +142,7 @@ test("chooseSession: a finished row starts on its follow-ups, never the old run'
   );
   expect(
     chooseSession({ ...e, agent_session: "bg" }, [agent("bg", "done")], "f"),
-  ).toEqual({ kind: "attach", id: "abcd1234", sessionId: "bg", cwd: "/r" });
+  ).toEqual({ kind: "attach", id: "abcd1234", sessionId: "bg" });
 });
 
 // The resolve step, end to end through `docket attach` against the fake
@@ -205,11 +216,43 @@ test("attach: a running agent is attached to, nothing started", () => {
       state: "working",
     },
   ];
-  sb.run(["attach", key], { CLAUDE_AGENTS_JSON: JSON.stringify(agents) });
+  const r = sb.run(["attach", key], {
+    CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+  });
+  expect(r.code).toBe(0);
   expect(sb.agentCalls().map((c) => c.argv)).toEqual([
     ["agents", "--json"],
     ["attach", "5e551000"],
   ]);
+});
+
+test("attach: a claude attach that fails on its own exits non-zero and says why", () => {
+  const key = "testorg/demo#7";
+  const sb = setup({
+    [key]: {
+      status: "ready",
+      agent_session: "sess-1",
+      updated_at: "",
+    },
+  });
+  const agents = [
+    {
+      id: "5e551000",
+      sessionId: "sess-1",
+      cwd: "/r",
+      name: "#7",
+      state: "done",
+    },
+  ];
+  const r = sb.run(["attach", key], {
+    CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+    CLAUDE_ATTACH_EXIT: "3",
+  });
+  expect(r.code).toBe(1);
+  expect(r.err.trim()).toBe("claude attach 5e551000 exited 3");
+  expect(readFileSync(sb.logPath, "utf8")).toContain(
+    `ATTACH ${key}: claude attach 5e551000 exited 3`,
+  );
 });
 
 test("attach: a fresh chat starts named, with its opener, in the path the TUI resolved", () => {

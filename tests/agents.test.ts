@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync, realpathSync } from "node:fs";
 import {
-  agentSessionIds,
   listAgents,
   liveAgentFor,
   parseAgents,
@@ -111,7 +110,6 @@ test("liveAgentFor: only the agent docket recorded, never one on session_id", ()
   expect(
     liveAgentFor(e, [a("run", "working"), a("bg", "stopped")]),
   ).toBeUndefined();
-  expect(agentSessionIds({ ...e, status: "finished" })).toEqual(["bg"]);
 });
 
 function fakeCli(extra: Record<string, string> = {}) {
@@ -150,6 +148,13 @@ test("listAgents: a failing agents command is unavailable", async () => {
 test("listAgents: unparseable output is unavailable", async () => {
   const { cli } = fakeCli({ CLAUDE_AGENTS_JSON: "Usage: claude [options]" });
   expect(await listAgents(cli)).toBe("unavailable");
+});
+
+test("listAgents: a claude that hangs is killed at the deadline and unavailable", async () => {
+  const { cli } = fakeCli({ CLAUDE_AGENTS_SLEEP: "5" });
+  const t0 = Date.now();
+  expect(await listAgents(cli, 300)).toBe("unavailable");
+  expect(Date.now() - t0).toBeLessThan(2000);
 });
 
 test("listAgents: a missing binary is unavailable", async () => {
@@ -305,10 +310,10 @@ test("retireAgent: a dead attach pid does not count as attached", async () => {
   expect(await retireAgent(s.ctx, KEY)).toBe("stopped");
 });
 
-test("retireAgent: agents unavailable still clears the row", async () => {
+test("retireAgent: agents unavailable still clears the row, and says it could not check", async () => {
   const s = retireSetup({ agent_session: "bg", agent_attach_pid: 1 });
   s.ctx.gh.env.CLAUDE_AGENTS_FAIL = "1";
-  expect(await retireAgent(s.ctx, KEY)).toBe("none");
+  expect(await retireAgent(s.ctx, KEY)).toBe("unavailable");
   expect(s.entry().agent_session).toBeUndefined();
   expect(s.entry().agent_attach_pid).toBeUndefined();
 });

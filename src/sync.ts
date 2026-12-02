@@ -225,12 +225,12 @@ export async function startReceive(
     return "already-running";
   }
   if (note !== undefined) patchEntry(statePath, key, { note });
-  await retireAgent(ctx, key);
   const prep = prepareCheckout(ctx, key, entry);
   if (!prep.ok) {
     await skipBlocked(ctx, key, prep.reason);
     return "skipped";
   }
+  await retireAgent(ctx, key);
   patchEntry(statePath, key, { status: "reviewing" });
   return spawnRunner(ctx, key);
 }

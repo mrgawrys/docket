@@ -426,6 +426,8 @@ const STOP_AGENT_MESSAGE = {
   stopped: "agent stopped",
   untracked: "attached in another terminal — left it running",
   none: "no agent to stop",
+  unavailable:
+    "couldn't reach claude — forgot the agent, it may still be running",
 } as const;
 
 // internal: K on a row with an agent. The user asked, so a busy one stops too.

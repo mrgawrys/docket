@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { ReadStream } from "node:tty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Feed, windowLines } from "../activity";
-import { type Agent, type AgentView, agentSessionIds, viewOf } from "../agents";
+import { type Agent, type AgentView, viewOf } from "../agents";
 import { readAssessment } from "../assessment";
 import { loginWarning } from "../auth";
 import {
@@ -245,7 +245,9 @@ export function App({
       },
       agentIds: [
         ...new Set(
-          pendingEntries(state).flatMap(([, e]) => agentSessionIds(e)),
+          pendingEntries(state).flatMap(([, e]) =>
+            e.agent_session ? [e.agent_session] : [],
+          ),
         ),
       ]
         .sort()
@@ -1111,13 +1113,8 @@ function useAgentViews(
       });
   }, [agentIds, tick, list]);
   const agentOf = useCallback(
-    (e: Entry): AgentView => {
-      for (const id of agentSessionIds(e)) {
-        const v = views.get(id);
-        if (v) return v;
-      }
-      return null;
-    },
+    (e: Entry): AgentView =>
+      (e.agent_session && views.get(e.agent_session)) || null,
     [views],
   );
   const busy = agentIds.split(" ").some((id) => {
@@ -1135,7 +1132,9 @@ function useAgentViews(
 }
 
 // A work session opens through `docket attach`, which prints its own banner:
-// only it knows whether it fell back to a foreground session.
+// only it knows whether it fell back to a foreground session. Not
+// interactive: attach exits 0 however the user leaves, so non-zero is a
+// failure the footer must show.
 const attachRequest = (
   key: string,
   cwd: string,
@@ -1143,7 +1142,6 @@ const attachRequest = (
 ): SuspendRequest => ({
   argv: selfArgs("attach", key, ...(freshCwd ? ["--cwd", freshCwd] : [])),
   cwd,
-  interactive: true,
 });
 
 // Ink's erase undercounts after the terminal rewraps a frame, so stale frames

@@ -33,14 +33,15 @@ export const TERMINAL_RESET =
   "\x1b[<u\x1b[>4;0m\x1b[?2004l\x1b[?1000l\x1b[?1006l\x1b[?1049l\x1b[?25h\x1b[0m";
 
 // tmux sends Ctrl+C as 0x03; with claude's kitty keyboard protocol on, zellij
-// sends ESC[99;5u, optionally with a :<event> suffix.
-const CTRL_C = /\x03|\x1b\[99;5(?::\d+)?u/;
+// sends ESC[99;5u, optionally with a :<event> suffix — and on a non-Latin
+// layout, with alternate keys reported, ESC[<layout key>::99;5u.
+const CTRL_C = /\x03|\x1b\[(?:99|\d+::99)(?::\d+)?;5(?::\d+)?u/;
 
 export function isCtrlC(chunk: string): number {
   return chunk.search(CTRL_C);
 }
 
-const PARTIAL_CTRL_C = /\x1b(?:\[(?:9(?:9(?:;(?:5(?::\d*)?)?)?)?)?)?$/;
+const PARTIAL_CTRL_C = /\x1b(?:\[[\d:;]*)?$/;
 
 // One read's worth of input, with what an earlier read held back prepended:
 // what to forward, whether to leave, and a tail that may be the start of a
@@ -62,7 +63,7 @@ export function splitInput(input: string): {
 }
 
 export type SessionChoice =
-  | { kind: "attach"; id: string; sessionId: string; cwd: string }
+  | { kind: "attach"; id: string; sessionId: string }
   | { kind: "resume"; sessionId: string }
   | { kind: "new"; prompt: string };
 
@@ -74,12 +75,7 @@ export function chooseSession(
   const finished = entry.status === "finished";
   const agent = liveAgentFor(entry, agents);
   if (agent)
-    return {
-      kind: "attach",
-      id: agent.id,
-      sessionId: agent.sessionId,
-      cwd: agent.cwd,
-    };
+    return { kind: "attach", id: agent.id, sessionId: agent.sessionId };
   const sessionId = finished ? undefined : entry.session_id;
   if (sessionId) return { kind: "resume", sessionId };
   if (entry.agent_session)
@@ -108,7 +104,7 @@ function sessionRequest(
 }
 
 export type Resolution =
-  | { kind: "agent"; id: string; cwd: string }
+  | { kind: "agent"; id: string }
   | {
       kind: "foreground";
       argv: string[];
@@ -138,7 +134,7 @@ export async function resolveAttach(
       agent_attach_pid: process.pid,
       agent_session: choice.sessionId,
     });
-    return { kind: "agent", id: choice.id, cwd: choice.cwd || process.cwd() };
+    return { kind: "agent", id: choice.id };
   }
 
   const req = sessionRequest(ctx, key, entry, o.cwd);
@@ -168,10 +164,16 @@ export async function resolveAttach(
     ctx.log(
       `AGENT ${key}: ${asked} was running, so --bg started copy ${found}`,
     );
-  if (sessionId) patchEntry(statePath, key, { agent_session: sessionId });
+  if (sessionId)
+    // A run that started on the row meanwhile owns it now.
+    updateEntry(statePath, key, (cur) =>
+      cur?.agent_attach_pid === process.pid
+        ? { ...cur, agent_session: sessionId }
+        : (cur as Entry),
+    );
   else ctx.log(`AGENT ${key}: ${started.id} not listed — left untracked`);
   ctx.log(`AGENT ${key}: background session ${started.id} in ${cwd}`);
-  return { kind: "agent", id: started.id, cwd };
+  return { kind: "agent", id: started.id };
 }
 
 // Only our own mark: another attach may have taken the row since.
@@ -184,16 +186,15 @@ function clearAttached(ctx: Ctx, key: string): void {
 }
 
 // claude attach inside a PTY, so Ctrl+C can end the client instead of
-// interrupting the agent.
+// interrupting the agent. Resolves to attach's exit code when it ended on its
+// own, null when docket ended it. Throws when it cannot start.
 async function runPty(
   bin: string,
   id: string,
-  cwd: string,
   env: Record<string, string>,
-): Promise<void> {
+): Promise<number | null> {
   const stdin = process.stdin;
   const proc = Bun.spawn([bin, "attach", id], {
-    cwd,
     env: { ...process.env, ...env } as Record<string, string>,
     terminal: {
       cols: process.stdout.columns || 80,
@@ -226,7 +227,10 @@ async function runPty(
   };
   const onResize = () =>
     terminal.resize(process.stdout.columns || 80, process.stdout.rows || 24);
-  const onSignal = () => proc.kill("SIGTERM");
+  const onSignal = () => {
+    leaving = true;
+    proc.kill("SIGTERM");
+  };
   if (stdin.isTTY) stdin.setRawMode(true);
   stdin.on("data", onData);
   stdin.resume();
@@ -234,7 +238,8 @@ async function runPty(
   process.on("SIGTERM", onSignal);
   process.on("SIGHUP", onSignal);
   try {
-    await proc.exited;
+    const code = await proc.exited;
+    return leaving ? null : code;
   } finally {
     clearTimeout(flush);
     process.off("SIGWINCH", onResize);
@@ -253,23 +258,36 @@ export async function attachCommand(
   key: string,
   o: { cwd?: string } = {},
 ): Promise<number> {
+  // A Ctrl+C before the PTY is up would kill us between starting the session
+  // and recording it.
+  const ignore = () => {};
+  process.on("SIGINT", ignore);
   try {
-    const r = await resolveAttach(ctx, key, o);
-    if (r.kind === "error") {
-      console.error(r.message);
-      return 1;
+    let r: Resolution;
+    try {
+      r = await resolveAttach(ctx, key, o);
+    } finally {
+      process.off("SIGINT", ignore);
     }
+    if (r.kind === "error") return fail(ctx, key, r.message);
     if (r.kind === "foreground") {
       const run = await spawnInherit(r);
-      if (!run.error) return 0;
-      console.error(run.error);
-      return 1;
+      return run.error ? fail(ctx, key, run.error) : 0;
     }
     console.log(ATTACH_BANNER);
     const cli = agentsCli(ctx);
-    await runPty(cli.bin, r.id, r.cwd, cli.env);
-    return 0;
+    const code = await runPty(cli.bin, r.id, cli.env);
+    if (code === null || code === 0) return 0;
+    return fail(ctx, key, `claude attach ${r.id} exited ${code}`);
+  } catch (e) {
+    return fail(ctx, key, `${key}: ${(e as Error).message}`);
   } finally {
     clearAttached(ctx, key);
   }
+}
+
+function fail(ctx: Ctx, key: string, message: string): number {
+  console.error(message);
+  ctx.log(`ATTACH ${key}: ${message}`);
+  return 1;
 }
