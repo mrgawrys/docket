@@ -159,8 +159,8 @@ export async function startAgent(
   };
 }
 
-export async function stopAgent(cli: AgentsCli, id: string): Promise<void> {
-  await run(cli, ["stop", id], ACT_TIMEOUT_MS);
+export async function stopAgent(cli: AgentsCli, id: string): Promise<boolean> {
+  return (await run(cli, ["stop", id], ACT_TIMEOUT_MS)).code === 0;
 }
 
 export async function removeAgent(cli: AgentsCli, id: string): Promise<void> {
@@ -210,10 +210,14 @@ export async function retireAgent(
     const attached = isAttached(e);
     const decision = retireDecision(view, attached, !!o.force);
     if (agent && decision === "stop") {
-      await stopAgent(cli, agent.id);
-      await removeAgent(cli, agent.id);
-      ctx.log(`AGENT ${key}: stopped and removed ${agent.id}`);
-      result = "stopped";
+      if (await stopAgent(cli, agent.id)) {
+        await removeAgent(cli, agent.id);
+        ctx.log(`AGENT ${key}: stopped and removed ${agent.id}`);
+        result = "stopped";
+      } else {
+        ctx.log(`AGENT ${key}: claude stop ${agent.id} failed`);
+        result = "unavailable";
+      }
     } else if (agent && decision === "untrack") {
       const reason = attached
         ? "you are attached"
@@ -226,6 +230,8 @@ export async function retireAgent(
   }
   updateEntry(statePath, key, (cur) => {
     if (!cur) return cur as unknown as Entry;
+    // a closing row must keep waiting on an agent we couldn't confirm stopped
+    if (result === "unavailable" && cur.closing) return cur;
     const { agent_session: _s, agent_attach_pid: _p, ...rest } = cur;
     return rest;
   });

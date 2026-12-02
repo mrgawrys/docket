@@ -496,13 +496,14 @@ test("a review run starting on a row stops its done agent first", async () => {
   expect(e.session_id).toBe("sess-1234");
 });
 
-test("a review run starting on a row leaves a working agent running, untracked", async () => {
+test("a review run starting on a row leaves a working agent running, untracked, and cancels the row's closing", async () => {
   const sb = makeSandbox();
   sb.gitInitDemo();
   sb.writeState({
     "testorg/demo#7": {
       status: "ready",
       agent_session: "bg",
+      closing: { reason: "dismissed" },
       local_path: sb.demoRepo,
       updated_at: "2026-01-01T00:00:00Z",
     },
@@ -515,6 +516,7 @@ test("a review run starting on a row leaves a working agent running, untracked",
   ]);
   const e = await sb.waitEntry("testorg/demo#7", (x) => x.status === "ready");
   expect(e.agent_session).toBeUndefined();
+  expect(e.closing).toBeUndefined();
   expect(readFileSync(sb.logPath, "utf8")).toContain(
     "left abcd1234 running untracked (it is working)",
   );

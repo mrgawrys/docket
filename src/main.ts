@@ -463,7 +463,9 @@ const stopAgent: Command = (args) =>
     const head = `${key}: ${STOP_AGENT_MESSAGE[r]}`;
     const closing = loadState(ctx.paths.statePath)[key]?.closing;
     console.log(
-      closing ? endMessage(head, await endRow(ctx, key, closing.reason)) : head,
+      closing && r !== "unavailable"
+        ? endMessage(head, await endRow(ctx, key, closing.reason))
+        : head,
     );
     return 0;
   });

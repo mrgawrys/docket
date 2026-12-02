@@ -251,6 +251,23 @@ test("K on a closing row you are attached to elsewhere leaves the agent and its 
   expect(existsSync(s.wt)).toBe(true);
 });
 
+test("K on a closing row keeps waiting when claude can't be reached", () => {
+  const s = setup(
+    { agent_session: "bg", closing: { reason: "dismissed" } },
+    "working",
+  );
+  const r = s.sb.run(["stop-agent", KEY], {
+    CLAUDE_AGENTS_JSON: s.env.CLAUDE_AGENTS_JSON,
+    CLAUDE_AGENTS_FAIL: "1",
+  });
+  expect(r.code).toBe(0);
+  expect(s.entry()).toMatchObject({
+    agent_session: "bg",
+    closing: { reason: "dismissed" },
+  });
+  expect(existsSync(s.wt)).toBe(true);
+});
+
 test("finish: the last to-do ends a finished row and cleans up the worktree it kept", () => {
   const key = "mine:testorg/demo#7";
   const s = setup({});

@@ -91,7 +91,11 @@ export async function endRow(
     return { kind: "closing", why: d };
   }
   if (d === "stop" && agent) {
-    await stopAgent(cli, agent.id);
+    if (!(await stopAgent(cli, agent.id))) {
+      updateEntry(statePath, key, (cur) => ({ ...cur!, closing: { reason } }));
+      ctx.log(`AGENT ${key}: claude stop ${agent.id} failed — closing`);
+      return { kind: "closing", why: "unavailable" };
+    }
     await removeAgent(cli, agent.id);
     ctx.log(`AGENT ${key}: stopped and removed ${agent.id}`);
   }

@@ -307,6 +307,7 @@ function withoutRun(e: Entry | undefined): Partial<Entry> {
     session_id: _sid,
     agent_session: _agent,
     agent_attach_pid: _attached,
+    closing: _closing,
     summary: _summary,
     denials: _denials,
     note: _note,
