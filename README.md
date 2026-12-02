@@ -192,7 +192,11 @@ keep the follow-up work on screen until it's done.
   up to 3 times, so hooks must be safe to run twice.
 - **After-merge notes**: unchecked task-list items under an `After merge`
   heading in the PR description become to-dos when the PR merges.
-- **The Finished tab** (`tab`) lists merged PRs with open to-dos. `enter`
+- **Kept worktrees**: a worktree docket would remove but that still holds
+  something to lose — commits nothing on GitHub contains, or changes outside
+  [`ignore_dirty_paths`](docs/configuration.md#ignore_dirty_paths) — stays,
+  and becomes a to-do saying why. Ticking it removes the worktree.
+- **The Finished tab** (`tab`) lists finished PRs with open to-dos. `enter`
   opens claude primed with the PR and its follow-ups; `t` walks the to-dos
   (`enter` ticks one); `a` adds one; `1`–`9` tick directly; `o` opens the first to-do's
   link (else the PR); `x` dismisses. The last tick clears the row.
@@ -270,6 +274,9 @@ Everything lives in `~/.config/docket/config.json`. Beyond `orgs` and
   on your own PRs when it lands (edits and local commits in the PR's
   checkout; never a push, never a GitHub write); `receive_prompt` swaps the
   task, e.g. for one invoking your own review-receiving skill
+- `ignore_dirty_paths` — changes that don't count against a worktree
+  (lockfiles by default): they neither block a receive run in your checkout
+  nor keep a merged PR's worktree from being removed
 - `openers` — which shell, diff tool, and browser the queue's `s`, `d` and `o`
   keys launch
 - `gh_account` — pin polling to one `gh` account, so `gh auth switch` can't

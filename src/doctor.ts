@@ -11,6 +11,7 @@ import {
   effectiveReviewPrompt,
   extraToolsKey,
   ghBin,
+  ignoreDirtyPaths,
   loadConfig,
   permissionMode,
   paths as resolvePaths,
@@ -339,6 +340,13 @@ export async function doctorCommand(
     );
   }
   checkExtras(extraToolsKey("mine"));
+
+  const ignored = ignoreDirtyPaths(cfg);
+  pass(
+    ignored.length
+      ? `ignore dirty paths${cfg.ignore_dirty_paths ? "" : " (default)"}: ${ignored.join(" ")}`
+      : "ignore dirty paths: none — every change keeps a worktree",
+  );
 
   for (const event of listHooks(p)) {
     const path = join(hooksDir(p), event);

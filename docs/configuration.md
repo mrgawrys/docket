@@ -149,12 +149,15 @@ view's `R` — work regardless of this key.
 
 If the PR's branch is already checked out somewhere in your clone, that
 checkout is used — unpushed commits sitting on top of the PR head and all.
-When it can't be used, docket never touches it: uncommitted changes, a
+When it can't be used, docket never touches it: uncommitted changes (outside
+[`ignore_dirty_paths`](#ignore_dirty_paths)), a
 history the PR head is missing from (you rebased or amended), or a branch
 checked out nowhere all send the run to a detached worktree docket creates at
 the PR head, under `~/.local/state/docket/checkouts/`. That copy goes away
-when you dismiss the entry or the PR closes — unless a run committed there, in
-which case it stays put and the commits are yours to cherry-pick. A copy still
+when you dismiss the entry or the PR closes — unless it holds something to
+lose: commits no remote branch and no PR head contains, or uncommitted
+changes. Then it stays put, and a to-do on the entry's Finished row says why;
+ticking the to-do removes the worktree. A copy still
 holding such commits is reused as long as it contains the PR head; once the PR
 moves past it, the run is blocked until you cherry-pick and remove the copy.
 The same goes for a checkout docket created itself that has gone dirty or
@@ -208,6 +211,31 @@ and that checkout may be your own worktree. It deliberately contains no push
 and no GitHub-write verbs either, and a denied `git push` in the mine view's
 denials is labeled as the guardrail working, not offered as a rule.
 Empty = baseline only.
+
+## ignore_dirty_paths
+
+Git pathspec globs, relative to the worktree root, whose changes don't count
+— untracked or modified. Unset, the default is the lockfiles an install
+rewrites:
+
+```json
+"ignore_dirty_paths": ["**/pnpm-lock.yaml", "**/package-lock.json", "**/yarn.lock",
+  "**/bun.lock", "**/bun.lockb", "**/mix.lock", "**/Gemfile.lock"]
+```
+
+Setting the key replaces that list (add the lockfiles back if you still want
+them); `[]` turns ignoring off. Two places read it:
+
+- **Receive.** A checkout whose only changes are under these paths is used in
+  place instead of sending the run to a copy; the run is told to commit only
+  the files it changed.
+- **Cleanup.** When a PR merges or closes, docket removes its worktrees —
+  your own worktree of the branch too, and its local branch — once nothing
+  in them would be lost. Changes under these paths go with them. Anything
+  else, untracked scratch files included, keeps the worktree and leaves a
+  to-do. Your clone's main working tree is never removed.
+
+`docket doctor` prints the list in effect.
 
 ## openers
 

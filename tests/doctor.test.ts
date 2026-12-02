@@ -266,6 +266,26 @@ test("doctor: extra_allowed_tools configured → ✓ reports how many", () => {
   expect(r.out).toMatch(/✓.*extra allowed tools: 2/);
 });
 
+test("doctor: prints the effective ignore_dirty_paths — default, configured, or none", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  const cfg = {
+    orgs: ["testorg"],
+    repos: { "testorg/demo": sb.demoRepo },
+    claude_config_dir: claudeHome(sb, true),
+  };
+  sb.writeConfig(cfg);
+  expect(sb.run(["doctor"]).out).toMatch(
+    /✓.*ignore dirty paths \(default\): \*\*\/pnpm-lock\.yaml .*\*\*\/Gemfile\.lock/,
+  );
+  sb.writeConfig({ ...cfg, ignore_dirty_paths: ["docs/plans/**"] });
+  const set = sb.run(["doctor"]);
+  expect(set.out).toMatch(/✓.*ignore dirty paths: docs\/plans\/\*\*$/m);
+  expect(set.out).not.toContain("pnpm-lock");
+  sb.writeConfig({ ...cfg, ignore_dirty_paths: [] });
+  expect(sb.run(["doctor"]).out).toMatch(/✓.*ignore dirty paths: none/);
+});
+
 test("doctor: a blank extras entry fails for either key", () => {
   const sb = makeSandbox();
   sb.gitInitDemo();

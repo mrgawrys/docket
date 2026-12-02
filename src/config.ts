@@ -45,7 +45,24 @@ export interface Config {
   receive_enabled?: boolean;
   receive_prompt?: string;
   extra_receive_allowed_tools?: string[];
+  ignore_dirty_paths?: string[];
 }
+
+// Git pathspec globs, relative to a worktree root, whose changes are noise:
+// they neither make a checkout too dirty to run in nor hold a worktree back
+// from removal. Set, the key replaces this list; [] turns ignoring off.
+export const DEFAULT_IGNORE_DIRTY_PATHS = [
+  "**/pnpm-lock.yaml",
+  "**/package-lock.json",
+  "**/yarn.lock",
+  "**/bun.lock",
+  "**/bun.lockb",
+  "**/mix.lock",
+  "**/Gemfile.lock",
+];
+
+export const ignoreDirtyPaths = (cfg: Config): string[] =>
+  cfg.ignore_dirty_paths ?? DEFAULT_IGNORE_DIRTY_PATHS;
 
 // The review task handed to claude, minus the fixed worktree hygiene that wraps
 // it (see reviewPrompt). {number}/{repo} are substituted at run time.
@@ -327,6 +344,13 @@ export function configProblem(cfg: Config, where: string): string | null {
       cfg.extra_receive_allowed_tools.some((t) => typeof t !== "string"))
   ) {
     return `invalid config at ${where} — "extra_receive_allowed_tools" must be an array of strings`;
+  }
+  if (
+    cfg.ignore_dirty_paths !== undefined &&
+    (!Array.isArray(cfg.ignore_dirty_paths) ||
+      cfg.ignore_dirty_paths.some((t) => typeof t !== "string"))
+  ) {
+    return `invalid config at ${where} — "ignore_dirty_paths" must be an array of strings`;
   }
   if (
     cfg.receive_enabled !== undefined &&

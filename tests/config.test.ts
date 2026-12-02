@@ -16,10 +16,12 @@ import { join } from "node:path";
 import {
   ALLOWED_TOOLS,
   ConfigError,
+  DEFAULT_IGNORE_DIRTY_PATHS,
   DEFAULT_REVIEW_PROMPT,
   claudeBin,
   effectiveAllowedTools,
   effectiveReviewPrompt,
+  ignoreDirtyPaths,
   ghBin,
   loadConfig,
   notifyEnabled,
@@ -328,6 +330,35 @@ test("loadConfig: the receive keys are validated", async () => {
     extra_receive_allowed_tools: ["Bash(bun test:*)"],
   });
   expect((await loadConfig(p)).receive_enabled).toBe(true);
+});
+
+test("loadConfig: ignore_dirty_paths must be an array of strings; unset means the lockfiles", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rv-cfg-"));
+  const p = paths({
+    DOCKET_CONFIG_DIR: dir,
+    DOCKET_STATE_DIR: dir,
+  } as NodeJS.ProcessEnv);
+  const base = { orgs: ["o"], repos: { "o/r": "/tmp" } };
+  const write = (extra: object) =>
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ ...base, ...extra }),
+    );
+  write({ ignore_dirty_paths: "docs/**" });
+  await expect(loadConfig(p)).rejects.toThrow(
+    /"ignore_dirty_paths" must be an array of strings/,
+  );
+  write({ ignore_dirty_paths: ["docs/**", 3] });
+  await expect(loadConfig(p)).rejects.toThrow(/ignore_dirty_paths/);
+  write({});
+  expect(ignoreDirtyPaths(await loadConfig(p))).toEqual(
+    DEFAULT_IGNORE_DIRTY_PATHS,
+  );
+  expect(DEFAULT_IGNORE_DIRTY_PATHS).toContain("**/pnpm-lock.yaml");
+  write({ ignore_dirty_paths: ["docs/plans/**"] });
+  expect(ignoreDirtyPaths(await loadConfig(p))).toEqual(["docs/plans/**"]);
+  write({ ignore_dirty_paths: [] });
+  expect(ignoreDirtyPaths(await loadConfig(p))).toEqual([]);
 });
 
 test("loadConfig: permission_mode accepts dontAsk and auto only", async () => {
