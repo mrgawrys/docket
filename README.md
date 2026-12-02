@@ -34,6 +34,10 @@ You'll also need:
   `--name` (runs name their sessions after the PR), logged in — in the account
   [`claude_config_dir`](docs/configuration.md#claude_config_dir) points at, if
   you set one
+- for `enter` to leave sessions running in the background: a Claude Code
+  version with background sessions (`claude --bg`), e.g. 2.1.334+. Without
+  them `enter` opens the session in the foreground, as before, and
+  `docket doctor` warns
 - a local clone of every repo you want reviewed
 - the code-review plugin —
   `claude plugin install code-review@claude-plugins-official` — unless you
@@ -117,7 +121,7 @@ screen: `enter` is how a review actually gets read.
 ```
 j/k ↑/↓  move         tab  other list       enter  claude         s  shell
 d  diff               o  open on GitHub     D  denials            w  watch live
-r  retry              n  review by hand     x  dismiss            K  kill
+r  retry              n  review by hand     x  dismiss            K  kill / stop agent
 p  poll               S  sync               l  log                ?  help
 O  sort               q  quit
 ```
@@ -129,12 +133,18 @@ to read. Among PRs in the same state, the latest activity on GitHub leads. `O` c
 by repo, and back.
 
 `enter` resumes the Claude session where the review ran, with full context —
-ask follow-ups, push back, dig into a finding. `s` and `d` open the PR's
+ask follow-ups, push back, dig into a finding. The session runs as a Claude
+Code background agent: **Ctrl+C leaves it and it keeps working**, Esc
+interrupts it, `/exit` ends it. Back in the queue the row says
+`agent working` or `agent needs you` while it is busy, and `◦` after its
+status once it is done and waiting for you; `enter` picks it up again. `s` and `d` open the PR's
 worktree: a shell in it, or its diff in your diff tool; `o` opens the PR
 itself on github.com, and works on a row whose review has not run yet — all
 three are configurable via
 [`openers`](docs/configuration.md#openers). `x` dismisses an entry and
-removes its worktree; `K` kills a running review before it burns more tokens.
+removes its worktree (and stops its agent); `K` kills a running review before
+it burns more tokens, or stops and clears the row's agent. A new run on a row
+stops a done agent and leaves a busy one running, no longer shown on the row.
 `n` opens a one-line input: paste a PR URL or `ORG/REPO#N` (optionally
 followed by a note) to review it by hand. **`p` looks for PRs you have not
 been shown yet and starts reviewing them; `S` only refreshes the rows already
@@ -195,7 +205,8 @@ keep the follow-up work on screen until it's done.
 - **The Finished tab** (`tab`) lists merged PRs with open to-dos. `enter`
   opens claude primed with the PR and its follow-ups; `t` walks the to-dos
   (`enter` ticks one); `a` adds one; `1`–`9` tick directly; `o` opens the first to-do's
-  link (else the PR); `x` dismisses. The last tick clears the row.
+  link (else the PR); `x` dismisses; `K` stops the follow-ups agent. The last
+  tick clears the row and stops its agent.
 
 `H` in the my PRs or Finished tab — or `docket hooks edit [pr]` — opens claude in the hooks directory with the contract
 and a real payload, to write the hooks with you. `docket hooks test <pr>

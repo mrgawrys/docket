@@ -51,7 +51,7 @@ test("doctor: all checks green → exit 0, one ✓ per check", () => {
   });
   const r = sb.run(["doctor"]);
   expect(r.code).toBe(0);
-  expect(r.out.match(/✓/g)?.length).toBe(12);
+  expect(r.out.match(/✓/g)?.length).toBe(13);
   expect(r.out).not.toContain("✗");
   expect(r.out).toContain("code-review plugin");
   expect(r.out).toContain("✓ runs can call docket back:");
@@ -67,7 +67,7 @@ test("doctor: gh_account not set → that check is not run", () => {
   });
   const r = sb.run(["doctor"]);
   expect(r.code).toBe(0);
-  expect(r.out.match(/✓/g)?.length).toBe(11);
+  expect(r.out.match(/✓/g)?.length).toBe(12);
 });
 
 test("doctor: missing config → ✗ with a seeded config to edit, later checks skipped, exit 1", () => {
@@ -201,6 +201,18 @@ test("doctor: a claude without --name → ✗, since every run would fail to sta
   const r = sb.run(["doctor"], { CLAUDE_NO_NAME_FLAG: "1" });
   expect(r.code).toBe(1);
   expect(r.out).toContain("✗ claude: too old for --name");
+});
+
+test("doctor: background sessions pass when claude lists agents, warn without failing when not", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  const ok = sb.run(["doctor"]);
+  expect(ok.out).toContain("✓ claude: background sessions (claude agents)");
+  const r = sb.run(["doctor"], { CLAUDE_AGENTS_FAIL: "1" });
+  expect(r.out).toContain(
+    "! claude: no background sessions (claude 0.0-test) — enter opens sessions in the foreground",
+  );
+  expect(r.code).toBe(ok.code);
 });
 
 test("doctor: code-review plugin missing → ✗ with install one-liner", () => {

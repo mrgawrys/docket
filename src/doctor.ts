@@ -1,3 +1,4 @@
+import { parseAgents } from "./agents";
 import { hooksDir, isExecutable, listHooks } from "./hooks";
 import { selfArgs, selfCommand } from "./proc";
 import { existsSync, readFileSync } from "node:fs";
@@ -71,6 +72,11 @@ export async function doctorCommand(
     failed++;
     console.log(`✗ ${label}`);
     console.log(`  → fix: ${hint}`);
+  };
+  // Something works less well, nothing fails: not counted.
+  const warn = (label: string, hint: string) => {
+    console.log(`! ${label}`);
+    console.log(`  → ${hint}`);
   };
 
   let cfg;
@@ -197,6 +203,17 @@ export async function doctorCommand(
       fail(
         "claude: too old for --name, so every run fails to start",
         "upgrade Claude Code",
+      );
+    }
+    // Reviews run without background sessions; only the queue's agents need them.
+    const agents = runs([claude, "agents", "--json"], claudeEnv(cfg));
+    if (agents.ok && parseAgents(agents.out) !== null) {
+      pass("claude: background sessions (claude agents)");
+    } else {
+      const version = runs([claude, "--version"], claudeEnv(cfg)).out;
+      warn(
+        `claude: no background sessions (${version || "unknown version"}) — enter opens sessions in the foreground`,
+        "upgrade Claude Code to a version with `claude --bg`",
       );
     }
   } else {
