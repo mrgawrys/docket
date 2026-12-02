@@ -204,6 +204,7 @@ export function App({
   const size = useWindowSize();
   const width = size.columns || 80;
   const height = size.rows || 24;
+  useRepaintOnResize(width, height);
 
   // Which of the two entry worlds is on screen. A mine initialKey (the cursor
   // riding across a suspend) means the suspend happened in the mine view.
@@ -1029,6 +1030,25 @@ export function runTui(
       release: reader.release,
     };
   });
+}
+
+// Ink's erase undercounts after the terminal rewraps a frame, so stale frames
+// pile up; suspend/resume is the only public way to force a full repaint.
+function useRepaintOnResize(width: number, height: number): void {
+  const { suspendTerminal } = useApp();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      void suspendTerminal(() => {
+        process.stdout.write("\x1b[2J\x1b[H");
+      });
+    }, 80);
+    return () => clearTimeout(t);
+  }, [width, height, suspendTerminal]);
 }
 
 // Ink reads the keyboard through a stream this mount owns rather than
