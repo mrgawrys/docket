@@ -8,6 +8,7 @@ import { makeLogger, type Echo } from "./log";
 import { selfArgs } from "./proc";
 import { acquireLock } from "./lock";
 import { dismissKey, killEntry } from "./list";
+import { attachCommand } from "./attach";
 import { pollCycle } from "./poll";
 import {
   execReview,
@@ -385,6 +386,23 @@ const exec: Command = (args) =>
     return withSignals(onSignal, () => execReview(ctx, key));
   });
 
+// internal: the TUI's work sessions. Logs go to the file only — the terminal
+// is about to be the session's.
+const attach: Command = (args) =>
+  withCtx(
+    (ctx) => {
+      const key = args[0];
+      if (!key) {
+        console.error("usage: docket attach KEY [--cwd PATH]");
+        return Promise.resolve(1);
+      }
+      const i = args.indexOf("--cwd");
+      const cwd = i > 0 ? args[i + 1] : undefined;
+      return attachCommand(ctx, key, cwd ? { cwd } : {});
+    },
+    () => {},
+  );
+
 const sync: Command = () => withCtx(syncLocked);
 
 const poll: Command = (args) =>
@@ -452,6 +470,7 @@ const commands: Record<string, Command> = {
   receive,
   retry,
   exec,
+  attach,
   sync,
   poll,
   dismiss,

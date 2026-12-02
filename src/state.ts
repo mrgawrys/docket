@@ -40,6 +40,10 @@ export interface Entry {
   url?: string;
   local_path?: string;
   session_id?: string;
+  // The claude background session docket last put this row's work in, and
+  // the live `docket attach` on it (a dead pid means nobody is attached).
+  agent_session?: string;
+  agent_attach_pid?: number;
   pid?: number;
   error?: string;
   flags?: string[];
