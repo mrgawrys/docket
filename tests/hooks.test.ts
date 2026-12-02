@@ -248,13 +248,25 @@ test("tickTodo: toggles one to-do; ticking the last open one retires the entry",
       updated_at: "2026-01-01T00:00:00Z",
     },
   });
-  expect(tickTodo(sb.statePath, KEY, 0)).toBe("done: a");
+  expect(tickTodo(sb.statePath, KEY, 0)).toEqual({
+    message: "done: a",
+    ended: false,
+  });
   expect(sb.state()[KEY].status).toBe("finished");
-  expect(tickTodo(sb.statePath, KEY, 0)).toBe("reopened: a");
+  expect(tickTodo(sb.statePath, KEY, 0)).toEqual({
+    message: "reopened: a",
+    ended: false,
+  });
   tickTodo(sb.statePath, KEY, 0);
-  expect(tickTodo(sb.statePath, KEY, 1)).toBe(`${KEY}: all done`);
+  expect(tickTodo(sb.statePath, KEY, 1)).toEqual({
+    message: `${KEY}: all done`,
+    ended: true,
+  });
   expect(sb.state()[KEY].status).toBe("done");
-  expect(tickTodo(sb.statePath, KEY, 5)).toBe(`${KEY}: no to-do 6`);
+  expect(tickTodo(sb.statePath, KEY, 5)).toEqual({
+    message: `${KEY}: no to-do 6`,
+    ended: false,
+  });
 });
 
 test("addTodo: appends a manual to-do to the row", () => {

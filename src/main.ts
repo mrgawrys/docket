@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { claudeBin, claudeEnv, ghBin, paths as resolvePaths } from "./config";
+import { ghBin, paths as resolvePaths } from "./config";
 import { doctorCommand } from "./doctor";
 import { ghAccountToken, prView } from "./github";
 import { makeFeed, runLogged } from "./activity";
@@ -9,7 +9,7 @@ import { selfArgs } from "./proc";
 import { acquireLock } from "./lock";
 import { dismissKey, killEntry } from "./list";
 import { attachCommand } from "./attach";
-import { listAgents, retireAgent } from "./agents";
+import { agentsCli, listAgents, retireAgent } from "./agents";
 import { pollCycle } from "./poll";
 import {
   execReview,
@@ -575,8 +575,7 @@ async function main(): Promise<number> {
               return dismissing(() => verbJob("dismiss", key));
             },
             kill: (key) => killEntry(ctx, key).message,
-            agents: () =>
-              listAgents({ bin: claudeBin(ctx.cfg), env: claudeEnv(ctx.cfg) }),
+            agents: () => listAgents(agentsCli(ctx)),
             stopAgent: (key) => verbJob("stop-agent", key),
           },
           feed,

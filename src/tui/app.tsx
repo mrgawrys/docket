@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { ReadStream } from "node:tty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Feed, windowLines } from "../activity";
-import { type Agent, type AgentView, viewOf } from "../agents";
+import { type Agent, type AgentView, agentSessionIds, viewOf } from "../agents";
 import { readAssessment } from "../assessment";
 import { loginWarning } from "../auth";
 import {
@@ -228,7 +228,7 @@ export function App({
   const hookCount = useMemo(() => listHooks(paths).length, [paths, generation]);
   // The other list's count is read in the same pass: the tab strip shows both.
   const [sort, setSort] = useState<SortMode>(initialSort);
-  const { rows, counts, tracked } = useMemo(() => {
+  const { rows, counts, agentIds } = useMemo(() => {
     const state = loadState(paths.statePath);
     const of = (l: ListName) =>
       pendingEntries(state, l === "queue" ? "review" : l);
@@ -243,11 +243,17 @@ export function App({
         mine: of("mine").length,
         finished: of("finished").length,
       },
-      tracked: pendingEntries(state).map(([, e]) => e),
+      agentIds: [
+        ...new Set(
+          pendingEntries(state).flatMap(([, e]) => agentSessionIds(e)),
+        ),
+      ]
+        .sort()
+        .join(" "),
     };
     // generation is the invalidation signal for the state file's content
   }, [paths.statePath, list, sort, generation]);
-  const { agentOf, relistAgents } = useAgentViews(tracked, actions.agents);
+  const { agentOf, relistAgents } = useAgentViews(agentIds, actions.agents);
   // Per-view cursors, so tabbing away and back lands where the user left.
   const [cursorKeys, setCursorKeys] = useState<
     Partial<Record<ListName, string>>
@@ -550,17 +556,17 @@ export function App({
     reload();
   };
 
+  const stopRowAgent = (key: string) =>
+    actions.stopAgent(key).finally(relistAgents);
+
   const stopAgent = (key: string) =>
-    run(`stopping ${key}'s agent`, () =>
-      actions.stopAgent(key).finally(relistAgents),
-    );
+    run(`stopping ${key}'s agent`, () => stopRowAgent(key));
 
   // The last to-do ends the row's life, and its follow-ups agent with it.
   const tick = (row: Row, i: number) => {
-    const message = tickTodo(paths.statePath, row.key, i);
+    const { message, ended } = tickTodo(paths.statePath, row.key, i);
     setStatus(message);
-    if (message === `${row.key}: all done` && row.entry.agent_session)
-      void actions.stopAgent(row.key).finally(relistAgents);
+    if (ended && row.entry.agent_session) void stopRowAgent(row.key);
     reload();
   };
 
@@ -1053,11 +1059,16 @@ export function runTui(
 
 const AGENT_REFRESH_MS = 3000;
 
+const sameViews = (
+  a: Map<string, AgentView>,
+  b: Map<string, AgentView>,
+): boolean => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+
 // Each row's background agent, by its session id. Listed on mount — which
-// every hand-off remounts — then every few seconds while one is busy; never
-// while no row has an agent.
+// every hand-off remounts — whenever the rows' session ids change, then every
+// few seconds while one is busy; never while no row has a session.
 function useAgentViews(
-  entries: Entry[],
+  agentIds: string,
   list: () => Promise<Agent[] | "unavailable">,
 ): { agentOf: (e: Entry) => AgentView; relistAgents: () => void } {
   const [views, setViews] = useState<Map<string, AgentView>>(() => new Map());
@@ -1071,13 +1082,9 @@ function useAgentViews(
     },
     [],
   );
-  const anyAgent = entries.some((e) => e.agent_session);
   // biome-ignore lint/correctness/useExhaustiveDependencies: tick asks for another listing
   useEffect(() => {
-    if (!anyAgent) {
-      setViews((v) => (v.size ? new Map() : v));
-      return;
-    }
+    if (!agentIds) return;
     if (inFlight.current) {
       again.current = true;
       return;
@@ -1092,7 +1099,7 @@ function useAgentViews(
             const v = viewOf(a);
             if (v) m.set(a.sessionId, v);
           }
-        setViews(m);
+        setViews((prev) => (sameViews(prev, m) ? prev : m));
       })
       .catch(() => {})
       .finally(() => {
@@ -1102,23 +1109,27 @@ function useAgentViews(
           setTick((n) => n + 1);
         }
       });
-  }, [anyAgent, tick, list]);
+  }, [agentIds, tick, list]);
   const agentOf = useCallback(
-    (e: Entry): AgentView =>
-      (e.agent_session && views.get(e.agent_session)) ||
-      (e.session_id && views.get(e.session_id)) ||
-      null,
+    (e: Entry): AgentView => {
+      for (const id of agentSessionIds(e)) {
+        const v = views.get(id);
+        if (v) return v;
+      }
+      return null;
+    },
     [views],
   );
-  const busy = entries.some((e) => {
-    const v = agentOf(e);
+  const busy = agentIds.split(" ").some((id) => {
+    const v = views.get(id);
     return v === "working" || v === "needs-you";
   });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every listing re-arms the timer
   useEffect(() => {
     if (!busy) return;
     const t = setTimeout(() => setTick((n) => n + 1), AGENT_REFRESH_MS);
     return () => clearTimeout(t);
-  }, [busy, views]);
+  }, [busy, tick]);
   const relistAgents = useCallback(() => setTick((n) => n + 1), []);
   return { agentOf, relistAgents };
 }

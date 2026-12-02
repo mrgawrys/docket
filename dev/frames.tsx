@@ -7,8 +7,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginWarning } from "../src/auth";
-import { listAgents } from "../src/agents";
-import { claudeBin, claudeEnv, paths, readConfigSync } from "../src/config";
+import { agentsCli, listAgents } from "../src/agents";
+import { paths, readConfigSync } from "../src/config";
 import { resolveOpeners } from "../src/openers";
 import { App, type TuiActions } from "../src/tui/app";
 import { materialize } from "./sandbox";
@@ -90,7 +90,7 @@ export async function renderFrames(
         return `${k}: killed`;
       },
       // the real listing, answered by the fake claude from the scenario's env
-      agents: () => listAgents({ bin: claudeBin(cfg), env: claudeEnv(cfg) }),
+      agents: () => listAgents(agentsCli(cfg)),
       stopAgent: async (k) => {
         calls.push(`stopAgent:${k}`);
         return { code: 0, message: `${k}: agent stopped` };

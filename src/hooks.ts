@@ -206,18 +206,26 @@ export function addTodo(statePath: string, key: string, text: string): string {
 }
 
 // Tick or untick to-do i (0-based); the last one ticked retires the entry.
-export function tickTodo(statePath: string, key: string, i: number): string {
+export function tickTodo(
+  statePath: string,
+  key: string,
+  i: number,
+): { message: string; ended: boolean } {
   const e = loadState(statePath)[key];
   const todo = e?.todos?.[i];
-  if (!e || !todo) return `${key}: no to-do ${i + 1}`;
+  if (!e || !todo)
+    return { message: `${key}: no to-do ${i + 1}`, ended: false };
   const todos = toggleTodo(e.todos!, i);
   const left = todos.filter((t) => !t.done).length;
   patchEntry(statePath, key, {
     todos,
     ...(left === 0 ? { status: "done" as const } : {}),
   });
-  if (left === 0) return `${key}: all done`;
-  return `${todo.done ? "reopened" : "done"}: ${todo.text}`;
+  if (left === 0) return { message: `${key}: all done`, ended: true };
+  return {
+    message: `${todo.done ? "reopened" : "done"}: ${todo.text}`,
+    ended: false,
+  };
 }
 
 export async function runHook(

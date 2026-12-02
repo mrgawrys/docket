@@ -177,7 +177,8 @@ export async function doctorCommand(
   }
 
   const claude = claudeBin(cfg);
-  if (runs([claude, "--version"], claudeEnv(cfg)).ok) {
+  const version = runs([claude, "--version"], claudeEnv(cfg));
+  if (version.ok) {
     pass(`claude: ${claude} runs`);
 
     // A runnable claude is credential-blind: without this, doctor stays green
@@ -210,9 +211,8 @@ export async function doctorCommand(
     if (agents.ok && parseAgents(agents.out) !== null) {
       pass("claude: background sessions (claude agents)");
     } else {
-      const version = runs([claude, "--version"], claudeEnv(cfg)).out;
       warn(
-        `claude: no background sessions (${version || "unknown version"}) — enter opens sessions in the foreground`,
+        `claude: no background sessions (${version.out || "unknown version"}) — enter opens sessions in the foreground`,
         "upgrade Claude Code to a version with `claude --bg`",
       );
     }

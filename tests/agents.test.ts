@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
+import { readFileSync, realpathSync } from "node:fs";
 import {
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { materialize } from "../dev/sandbox";
-import {
+  agentSessionIds,
   listAgents,
+  liveAgentFor,
   parseAgents,
   parseBgId,
   removeAgent,
@@ -18,13 +12,14 @@ import {
   startAgent,
   stopAgent,
   viewOf,
+  type Agent,
   type AgentsCli,
 } from "../src/agents";
 import { paths } from "../src/config";
 import { makeLogger } from "../src/log";
 import type { Ctx } from "../src/reviewer";
 import type { Entry } from "../src/state";
-import { readAgentCalls } from "./harness";
+import { makeSandbox } from "./harness";
 
 test("viewOf: every known state, and an unknown one", () => {
   expect(viewOf({ state: "starting" })).toBe("working");
@@ -96,18 +91,44 @@ test("parseBgId: finds the id past the service line and the woke note", () => {
   expect(parseBgId("Starting background service…\nerror: nope")).toBeNull();
 });
 
+test("liveAgentFor: agent_session first, then session_id — never a finished row's session_id", () => {
+  const a = (sessionId: string, state: string): Agent => ({
+    id: sessionId,
+    sessionId,
+    cwd: "/r",
+    name: "n",
+    state,
+  });
+  const e: Entry = {
+    status: "ready",
+    updated_at: "",
+    session_id: "run",
+    agent_session: "bg",
+  };
+  expect(liveAgentFor(e, [a("run", "working"), a("bg", "done")])?.id).toBe(
+    "bg",
+  );
+  expect(liveAgentFor(e, [a("run", "working"), a("bg", "stopped")])?.id).toBe(
+    "run",
+  );
+  expect(
+    liveAgentFor({ ...e, status: "finished" }, [a("run", "working")]),
+  ).toBeUndefined();
+  expect(agentSessionIds({ ...e, status: "finished" })).toEqual(["bg"]);
+});
+
 function fakeCli(extra: Record<string, string> = {}) {
-  const dirs = materialize(mkdtempSync(join(tmpdir(), "docket-agents-")));
+  const sb = makeSandbox();
   const cli: AgentsCli = {
-    bin: dirs.env.CLAUDE_BIN!,
+    bin: sb.env.CLAUDE_BIN!,
     env: {
-      ...dirs.env,
+      ...sb.env,
       CLAUDE_CONFIG_DIR: "/cfg/work",
       GH_TOKEN: "tok-work",
       ...extra,
     },
   };
-  return { cli, calls: () => readAgentCalls(dirs.env), root: dirs.root };
+  return { cli, calls: sb.agentCalls, root: sb.tmp };
 }
 
 test("listAgents: lists live sessions through the configured env", async () => {
@@ -207,15 +228,12 @@ test("retireDecision: each view × attached × force", () => {
 const KEY = "testorg/demo#7";
 
 function retireSetup(entry: Partial<Entry>, agentState?: string) {
-  const dirs = materialize(mkdtempSync(join(tmpdir(), "docket-retire-")));
+  const sb = makeSandbox();
   const p = paths({
-    DOCKET_CONFIG_DIR: dirs.configDir,
-    DOCKET_STATE_DIR: dirs.stateDir,
+    DOCKET_CONFIG_DIR: sb.configDir,
+    DOCKET_STATE_DIR: sb.stateDir,
   } as NodeJS.ProcessEnv);
-  writeFileSync(
-    p.statePath,
-    JSON.stringify({ [KEY]: { status: "ready", updated_at: "", ...entry } }),
-  );
+  sb.writeState({ [KEY]: { status: "ready", updated_at: "", ...entry } });
   const agents = agentState
     ? [
         {
@@ -229,22 +247,22 @@ function retireSetup(entry: Partial<Entry>, agentState?: string) {
     : [];
   const log = makeLogger(p.logPath, () => {});
   const ctx: Ctx = {
-    cfg: { orgs: [], repos: {}, claude_bin: dirs.env.CLAUDE_BIN },
+    cfg: { orgs: [], repos: {}, claude_bin: sb.env.CLAUDE_BIN },
     paths: p,
     log,
     gh: {
       gh: "gh",
       log,
       logPath: p.logPath,
-      env: { ...dirs.env, CLAUDE_AGENTS_JSON: JSON.stringify(agents) },
+      env: { ...sb.env, CLAUDE_AGENTS_JSON: JSON.stringify(agents) },
     },
     counters: { started: 0, failed: 0, skipped: 0, synced: 0 },
     current: { key: "" },
   };
   return {
     ctx,
-    calls: () => readAgentCalls(dirs.env).map((c) => c.argv.join(" ")),
-    entry: () => JSON.parse(readFileSync(p.statePath, "utf8"))[KEY],
+    calls: () => sb.agentCalls().map((c) => c.argv.join(" ")),
+    entry: () => sb.state()[KEY],
     log: () => readFileSync(p.logPath, "utf8"),
   };
 }

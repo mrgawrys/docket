@@ -1,27 +1,14 @@
-import { claudeBin } from "./config";
+import { claudeBin, claudeEnv, type Config } from "./config";
 import { pidAlive } from "./proc";
 import { runEnv, type Ctx } from "./reviewer";
 import { loadState, updateEntry, type Entry } from "./state";
-
-export type AgentState =
-  | "starting"
-  | "working"
-  | "idle"
-  | "blocked"
-  | "waiting"
-  | "done"
-  | "stopped"
-  | "failed"
-  | "error"
-  | "exited"
-  | (string & {});
 
 export interface Agent {
   id: string;
   sessionId: string;
   cwd: string;
   name: string;
-  state: AgentState;
+  state: string;
   status?: string;
 }
 
@@ -80,16 +67,36 @@ export function parseBgId(output: string): string | null {
   return output.match(/backgrounded · ([0-9a-f]{8})\b/)?.[1] ?? null;
 }
 
+// A finished row's session_id is a receive run's, stored under the checkout.
+export function agentSessionIds(entry: Entry): string[] {
+  const ids = [entry.agent_session];
+  if (entry.status !== "finished") ids.push(entry.session_id);
+  return ids.filter((id): id is string => !!id);
+}
+
+export function liveAgentFor(entry: Entry, agents: Agent[]): Agent | undefined {
+  for (const sid of agentSessionIds(entry)) {
+    const a = agents.find((x) => x.sessionId === sid && viewOf(x) !== null);
+    if (a) return a;
+  }
+  return undefined;
+}
+
 export interface AgentsCli {
   bin: string;
   env: Record<string, string>;
 }
 
+export const agentsCli = (src: Ctx | Config): AgentsCli =>
+  "cfg" in src
+    ? { bin: claudeBin(src.cfg), env: runEnv(src) }
+    : { bin: claudeBin(src), env: claudeEnv(src) };
+
 async function run(
   cli: AgentsCli,
   args: string[],
   cwd?: string,
-): Promise<{ code: number; out: string }> {
+): Promise<{ code: number; out: string; err: string }> {
   try {
     const p = Bun.spawn([cli.bin, ...args], {
       ...(cwd ? { cwd } : {}),
@@ -103,9 +110,9 @@ async function run(
       new Response(p.stderr).text(),
       p.exited,
     ]);
-    return { code, out: `${out}\n${err}` };
+    return { code, out, err };
   } catch (e) {
-    return { code: 127, out: String(e) };
+    return { code: 127, out: "", err: String(e) };
   }
 }
 
@@ -114,22 +121,9 @@ async function run(
 export async function listAgents(
   cli: AgentsCli,
 ): Promise<Agent[] | "unavailable"> {
-  try {
-    const p = Bun.spawn([cli.bin, "agents", "--json"], {
-      env: { ...process.env, ...cli.env } as Record<string, string>,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const [out, code] = await Promise.all([
-      new Response(p.stdout).text(),
-      p.exited,
-    ]);
-    if (code !== 0) return "unavailable";
-    return parseAgents(out) ?? "unavailable";
-  } catch {
-    return "unavailable";
-  }
+  const r = await run(cli, ["agents", "--json"]);
+  if (r.code !== 0) return "unavailable";
+  return parseAgents(r.out) ?? "unavailable";
 }
 
 export async function startAgent(
@@ -144,10 +138,11 @@ export async function startAgent(
     ...(o.prompt ? ["--", o.prompt] : []),
   ];
   const r = await run(cli, args, o.cwd);
-  const id = parseBgId(r.out);
+  const text = `${r.out}\n${r.err}`;
+  const id = parseBgId(text);
   if (r.code === 0 && id) return { id };
   return {
-    error: `claude --bg exited ${r.code}: ${r.out.trim().split("\n").at(-1) ?? ""}`,
+    error: `claude --bg exited ${r.code}: ${text.trim().split("\n").at(-1) ?? ""}`,
   };
 }
 
@@ -172,14 +167,6 @@ export function retireDecision(
   return "untrack";
 }
 
-const UNTRACK_REASON = {
-  working: "it is working",
-  "needs-you": "it needs you",
-  done: "",
-} as const;
-
-// The row lets go of its agent: stopped and removed when nothing is lost,
-// otherwise left running untracked. The row forgets it either way.
 export async function retireAgent(
   ctx: Ctx,
   key: string,
@@ -191,12 +178,10 @@ export async function retireAgent(
     return "none";
   let result: "stopped" | "untracked" | "none" = "none";
   if (e.agent_session) {
-    const cli: AgentsCli = { bin: claudeBin(ctx.cfg), env: runEnv(ctx) };
+    const cli = agentsCli(ctx);
     const agents = await listAgents(cli);
     const agent =
-      agents === "unavailable"
-        ? undefined
-        : agents.find((a) => a.sessionId === e.agent_session);
+      agents === "unavailable" ? undefined : liveAgentFor(e, agents);
     const view = viewOf(agent);
     const attached =
       e.agent_attach_pid !== undefined && pidAlive(e.agent_attach_pid);
@@ -206,8 +191,12 @@ export async function retireAgent(
       await removeAgent(cli, agent.id);
       ctx.log(`AGENT ${key}: stopped and removed ${agent.id}`);
       result = "stopped";
-    } else if (agent && view && decision === "untrack") {
-      const reason = attached ? "you are attached" : UNTRACK_REASON[view];
+    } else if (agent && decision === "untrack") {
+      const reason = attached
+        ? "you are attached"
+        : view === "working"
+          ? "it is working"
+          : "it needs you";
       ctx.log(`AGENT ${key}: left ${agent.id} running untracked (${reason})`);
       result = "untracked";
     }

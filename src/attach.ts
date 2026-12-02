@@ -1,19 +1,17 @@
-import { existsSync } from "node:fs";
 import {
+  agentsCli,
   listAgents,
+  liveAgentFor,
   startAgent,
-  viewOf,
   type Agent,
-  type AgentsCli,
 } from "./agents";
-import { claudeBin } from "./config";
 import {
   buildFinishedChat,
   buildFreshChat,
   buildResume,
   finishedPrompt,
 } from "./list";
-import { runEnv, sessionName, type Ctx } from "./reviewer";
+import { sessionName, type Ctx } from "./reviewer";
 import {
   entryKind,
   loadState,
@@ -22,6 +20,7 @@ import {
   updateEntry,
   type Entry,
 } from "./state";
+import { spawnInherit } from "./tui/suspend";
 
 export const ATTACH_BANNER =
   "Ctrl+C leaves — the agent keeps working · Esc interrupts it";
@@ -63,26 +62,25 @@ export function splitInput(input: string): {
 }
 
 export type SessionChoice =
-  | { kind: "attach"; id: string; sessionId: string }
+  | { kind: "attach"; id: string; sessionId: string; cwd: string }
   | { kind: "resume"; sessionId: string }
   | { kind: "new"; prompt: string };
 
-// A finished row's session_id is the last receive run's, stored under the
-// checkout's directory — resumed from the clone it would find nothing.
 export function chooseSession(
   entry: Entry,
   agents: Agent[],
   followUpsPrompt?: string,
 ): SessionChoice {
   const finished = entry.status === "finished";
-  const sessionId = finished ? undefined : entry.session_id;
-  const live = (sid: string | undefined) =>
-    sid === undefined
-      ? undefined
-      : agents.find((a) => a.sessionId === sid && viewOf(a) !== null);
-  const agent = live(entry.agent_session) ?? live(sessionId);
+  const agent = liveAgentFor(entry, agents);
   if (agent)
-    return { kind: "attach", id: agent.id, sessionId: agent.sessionId };
+    return {
+      kind: "attach",
+      id: agent.id,
+      sessionId: agent.sessionId,
+      cwd: agent.cwd,
+    };
+  const sessionId = finished ? undefined : entry.session_id;
   if (sessionId) return { kind: "resume", sessionId };
   if (entry.agent_session)
     return { kind: "resume", sessionId: entry.agent_session };
@@ -92,25 +90,13 @@ export function chooseSession(
   };
 }
 
-// Today's directories, unchanged: claude stores sessions per directory.
-function sessionCwd(
-  key: string,
-  entry: Entry,
-  cwd?: string,
-): string | undefined {
-  if (cwd) return cwd;
-  if (entry.status === "finished" || entryKind(key) !== "mine")
-    return entry.local_path;
-  return entry.checkout_path;
-}
-
-// Today's foreground session, for when background sessions are unavailable.
-function foreground(
+// Also where a background session starts: claude stores sessions per directory.
+function sessionRequest(
   ctx: Ctx,
   key: string,
   entry: Entry,
   cwd?: string,
-): Resolution {
+): Exclude<Resolution, { kind: "agent" }> {
   const r =
     entry.status === "finished"
       ? buildFinishedChat(key, entry, ctx.cfg)
@@ -142,21 +128,23 @@ export async function resolveAttach(
   const { statePath } = ctx.paths;
   const entry = loadState(statePath)[key];
   if (!entry) return { kind: "error", message: `unknown key: ${key}` };
-  const cli: AgentsCli = { bin: claudeBin(ctx.cfg), env: runEnv(ctx) };
+  const cli = agentsCli(ctx);
   const agents = await listAgents(cli);
-  if (agents === "unavailable") return foreground(ctx, key, entry, o.cwd);
+  if (agents === "unavailable") return sessionRequest(ctx, key, entry, o.cwd);
 
   const choice = chooseSession(entry, agents, finishedPrompt(key, entry));
-  patchEntry(statePath, key, { agent_attach_pid: process.pid });
   if (choice.kind === "attach") {
-    patchEntry(statePath, key, { agent_session: choice.sessionId });
-    const a = agents.find((x) => x.id === choice.id);
-    return { kind: "agent", id: choice.id, cwd: a?.cwd || process.cwd() };
+    patchEntry(statePath, key, {
+      agent_attach_pid: process.pid,
+      agent_session: choice.sessionId,
+    });
+    return { kind: "agent", id: choice.id, cwd: choice.cwd || process.cwd() };
   }
 
-  const cwd = sessionCwd(key, entry, o.cwd);
-  if (!cwd || !existsSync(cwd))
-    return { kind: "error", message: `${key}: no working copy to open` };
+  const req = sessionRequest(ctx, key, entry, o.cwd);
+  if (req.kind === "error") return req;
+  const { cwd } = req;
+  patchEntry(statePath, key, { agent_attach_pid: process.pid });
   const { number } = splitKey(key);
   const started = await startAgent(
     cli,
@@ -166,7 +154,7 @@ export async function resolveAttach(
   );
   if ("error" in started) {
     ctx.log(`AGENT ${key}: ${started.error} — opening it in the foreground`);
-    return foreground(ctx, key, entry, o.cwd);
+    return req;
   }
 
   const listed = await listAgents(cli);
@@ -260,26 +248,6 @@ async function runPty(
   }
 }
 
-async function runForeground(
-  argv: string[],
-  cwd: string,
-  env: Record<string, string>,
-): Promise<void> {
-  // Ctrl+C is the session's to handle; it must not end us under it.
-  const ignore = () => {};
-  process.on("SIGINT", ignore);
-  try {
-    const p = Bun.spawn(argv, {
-      cwd,
-      env: { ...process.env, ...env } as Record<string, string>,
-      stdio: ["inherit", "inherit", "inherit"],
-    });
-    await p.exited;
-  } finally {
-    process.off("SIGINT", ignore);
-  }
-}
-
 export async function attachCommand(
   ctx: Ctx,
   key: string,
@@ -292,11 +260,14 @@ export async function attachCommand(
       return 1;
     }
     if (r.kind === "foreground") {
-      await runForeground(r.argv, r.cwd, r.env);
-      return 0;
+      const run = await spawnInherit(r);
+      if (!run.error) return 0;
+      console.error(run.error);
+      return 1;
     }
     console.log(ATTACH_BANNER);
-    await runPty(claudeBin(ctx.cfg), r.id, r.cwd, runEnv(ctx));
+    const cli = agentsCli(ctx);
+    await runPty(cli.bin, r.id, r.cwd, cli.env);
     return 0;
   } finally {
     clearAttached(ctx, key);

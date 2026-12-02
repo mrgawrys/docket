@@ -84,6 +84,7 @@ test("chooseSession: a live agent on agent_session comes first", () => {
     kind: "attach",
     id: "abcd1234",
     sessionId: "bg",
+    cwd: "/r",
   });
 });
 
@@ -93,6 +94,7 @@ test("chooseSession: then a live agent on session_id", () => {
     kind: "attach",
     id: "abcd1234",
     sessionId: "run",
+    cwd: "/r",
   });
 });
 
@@ -131,7 +133,7 @@ test("chooseSession: a finished row starts on its follow-ups, never the old run'
   );
   expect(
     chooseSession({ ...e, agent_session: "bg" }, [agent("bg", "done")], "f"),
-  ).toEqual({ kind: "attach", id: "abcd1234", sessionId: "bg" });
+  ).toEqual({ kind: "attach", id: "abcd1234", sessionId: "bg", cwd: "/r" });
 });
 
 // The resolve step, end to end through `docket attach` against the fake
@@ -306,4 +308,21 @@ test("attach: a failing start clears the attach mark and falls back to the foreg
   expect(e.agent_attach_pid).toBeUndefined();
   expect(e.agent_session).toBeUndefined();
   expect(sb.claudeCalls()).toBe(1);
+});
+
+test("attach: a foreground session that cannot start is an error line, not a crash", () => {
+  const key = "testorg/demo#7";
+  const sb = setup({});
+  sb.writeState({
+    [key]: {
+      status: "ready",
+      session_id: "sess-1",
+      local_path: sb.demoRepo,
+      updated_at: "",
+    },
+  });
+  const r = sb.run(["attach", key], { CLAUDE_BIN: "/nonexistent/claude" });
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("/nonexistent/claude");
+  expect(r.err).not.toContain("    at ");
 });
