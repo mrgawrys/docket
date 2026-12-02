@@ -108,6 +108,18 @@ test("receivePrompt: a fallback checkout is named as one, with its reason", () =
   expect(plain).not.toContain("detached HEAD");
 });
 
+test("receivePrompt: a checkout used in place with the author's noise says to commit by path", () => {
+  const noisy = receivePrompt(
+    bareCfg(),
+    "mine:acme/widgets#12",
+    entry({ checkout_noise: true }),
+  );
+  expect(noisy).toContain("may hold uncommitted changes the author left");
+  expect(noisy).toContain("never `git add -A` or `commit -a`");
+  const plain = receivePrompt(bareCfg(), "mine:acme/widgets#12", entry());
+  expect(plain).not.toContain("uncommitted changes the author left");
+});
+
 test("effectiveReceivePrompt: blank override falls back to the default", () => {
   expect(effectiveReceivePrompt(bareCfg({ receive_prompt: "  " }))).toBe(
     DEFAULT_RECEIVE_PROMPT,

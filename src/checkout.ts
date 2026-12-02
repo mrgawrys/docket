@@ -1,7 +1,8 @@
 // The working copy for a PR branch, under one of two policies.
 //
 // resolveCheckout is the *run* policy: an agent is about to edit here, so the
-// tree must be clean and at the PR head. The user's clone or worktree is used
+// tree must be clean — changes under the ignored paths aside — and at the PR
+// head. The user's clone or worktree is used
 // when it qualifies; one that does not — dirty, diverged, or checked out
 // nowhere — gets a detached copy of docket's own at the PR head.
 //
@@ -13,7 +14,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Paths } from "./config";
-import { parseWorktrees, type WorktreeInfo } from "./worktree";
+import { inspectWorktree, parseWorktrees, type WorktreeInfo } from "./worktree";
 
 // Where docket-created checkouts for one repo live. Per-repo, so equal branch
 // names in different repos never collide.
@@ -34,6 +35,9 @@ export type CheckoutResult =
       // set when path is docket's copy instead of the user's checkout: the PR
       // head it stands for, and why the user's was passed over
       fallback?: { base: string; reason: string };
+      // used in place with changes only under the ignored paths: the run must
+      // commit what it changed, never everything it finds
+      noise?: true;
     }
   | { ok: false; reason: string };
 
@@ -190,6 +194,7 @@ export function resolveCheckout(
   branch: string,
   headSha: string,
   checkoutsDir: string,
+  ignore: string[],
 ): CheckoutResult {
   const worktrees = liveWorktrees(clone);
   if (!Array.isArray(worktrees)) return worktrees;
@@ -211,9 +216,9 @@ export function resolveCheckout(
 
   if (found) {
     const path = found.path;
-    const status = git(path, ["status", "--porcelain"]);
-    if (!status.ok) return fail("git status", status);
-    if (status.out) return fallback(`checkout dirty: ${path}`);
+    const v = inspectWorktree(path, ignore);
+    if ("error" in v) return { ok: false, reason: `git: ${v.error}` };
+    if (v.changes.length) return fallback(`checkout dirty: ${path}`);
 
     // Without the head's object the comparison below can only error out.
     const missing = ensureCommit(path, clone, branch, headSha);
@@ -230,7 +235,13 @@ export function resolveCheckout(
       const ff = git(path, ["merge", "--ff-only", headSha]);
       if (!ff.ok) return fail("git merge --ff-only", ff);
     }
-    return { ok: true, path, owned: under(path, checkoutsDir) };
+    const noisy = !!git(path, ["status", "--porcelain"]).out;
+    return {
+      ok: true,
+      path,
+      owned: under(path, checkoutsDir),
+      ...(noisy ? { noise: true as const } : {}),
+    };
   }
 
   // A local branch that is checked out nowhere is still the user's work —

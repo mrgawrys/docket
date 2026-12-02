@@ -3,7 +3,11 @@
 
 import { existsSync } from "node:fs";
 import { checkoutsDirFor, resolveCheckout } from "./checkout";
-import { effectiveReceivePrompt, type Config } from "./config";
+import {
+  effectiveReceivePrompt,
+  ignoreDirtyPaths,
+  type Config,
+} from "./config";
 import { prMineInfo } from "./github";
 // type-only: receive.ts must not pull the runner in at runtime (reviewer.ts
 // imports this module for the mine RunPlan)
@@ -73,6 +77,11 @@ export function receivePrompt(
         `It is on a detached HEAD — that is expected. Commit normally; the ` +
         `author cherry-picks your commits onto their branch.\n\n`
       : "") +
+    (entry.checkout_noise && !fb
+      ? `The working copy may hold uncommitted changes the author left. ` +
+        `Commit only files you changed, staged by path — never ` +
+        `\`git add -A\` or \`commit -a\`.\n\n`
+      : "") +
     `The feedback lives in three places; read all of them first: inline ` +
     `thread comments via \`gh api repos/${repo}/pulls/${number}/comments\`, ` +
     `review bodies via \`gh api repos/${repo}/pulls/${number}/reviews\`, ` +
@@ -126,6 +135,7 @@ export function prepareCheckout(
     branch,
     info.headRefOid,
     checkoutsDirFor(ctx.paths, repo),
+    ignoreDirtyPaths(ctx.cfg),
   );
   if (!r.ok) return r;
   // Fallback or tracking worktree alike, a copy docket made records the head
@@ -139,6 +149,7 @@ export function prepareCheckout(
     // written every time, undefined included: a checkout that resolves in
     // place again must stop claiming its commits live somewhere else
     checkout_fallback: r.fallback && { reason: r.fallback.reason },
+    checkout_noise: r.noise,
     ...(base !== undefined
       ? { fallback_bases: { ...entry.fallback_bases, [r.path]: base } }
       : {}),

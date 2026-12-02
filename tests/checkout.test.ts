@@ -38,7 +38,7 @@ function scenario() {
 }
 
 const resolve = (s: ReturnType<typeof scenario>) =>
-  resolveCheckout(s.clone, "feature", s.headSha, s.checkoutsDir);
+  resolveCheckout(s.clone, "feature", s.headSha, s.checkoutsDir, []);
 
 // Every unusable checkout lands in the same place: docket's own detached copy
 // at the PR head, under checkoutsDir.
@@ -80,6 +80,33 @@ test("dirty checkout falls back, leaving the uncommitted work alone", () => {
   expect(git(s.clone, "status", "--porcelain")).toContain("f.txt");
 });
 
+test("a checkout dirty only under ignored paths is used in place, flagged as noisy", () => {
+  const s = scenario();
+  git(s.clone, "checkout", "-q", "feature");
+  writeFileSync(join(s.clone, "pnpm-lock.yaml"), "rewritten\n");
+  const ignore = ["**/pnpm-lock.yaml"];
+  const r = resolveCheckout(
+    s.clone,
+    "feature",
+    s.headSha,
+    s.checkoutsDir,
+    ignore,
+  );
+  expect(r).toEqual({
+    ok: true,
+    path: realpathSync(s.clone),
+    owned: false,
+    noise: true,
+  });
+
+  writeFileSync(join(s.clone, "scratch.md"), "notes\n");
+  expectFallback(
+    s,
+    resolveCheckout(s.clone, "feature", s.headSha, s.checkoutsDir, ignore),
+    `checkout dirty: ${realpathSync(s.clone)}`,
+  );
+});
+
 test("checkout with unpushed commits on top of the PR head is used in place", () => {
   const s = scenario();
   git(s.clone, "checkout", "-q", "feature");
@@ -116,7 +143,7 @@ test("checkout behind the PR head fast-forwards (fetching the new sha)", () => {
   git(s.origin, "commit", "-qam", "more feature work");
   const newHead = git(s.origin, "rev-parse", "HEAD");
   git(s.origin, "checkout", "-q", "main");
-  const r = resolveCheckout(s.clone, "feature", newHead, s.checkoutsDir);
+  const r = resolveCheckout(s.clone, "feature", newHead, s.checkoutsDir, []);
   expect(r).toEqual({ ok: true, path: realpathSync(s.clone), owned: false });
   expect(git(s.clone, "rev-parse", "HEAD")).toBe(newHead);
 });
@@ -167,7 +194,13 @@ test("a clean fallback behind the PR head is reset to it", () => {
   const newHead = git(s.origin, "rev-parse", "HEAD");
   git(s.origin, "checkout", "-q", "main");
 
-  const again = resolveCheckout(s.clone, "feature", newHead, s.checkoutsDir);
+  const again = resolveCheckout(
+    s.clone,
+    "feature",
+    newHead,
+    s.checkoutsDir,
+    [],
+  );
   if (!again.ok) throw new Error(again.reason);
   expect(again.path).toBe(first.path);
   expect(git(again.path, "rev-parse", "HEAD")).toBe(newHead);
@@ -241,7 +274,13 @@ test("docket's own tracking worktree, diverged, is refused with its commits inta
   const newHead = git(s.origin, "rev-parse", "HEAD");
   git(s.origin, "checkout", "-q", "main");
 
-  const again = resolveCheckout(s.clone, "feature", newHead, s.checkoutsDir);
+  const again = resolveCheckout(
+    s.clone,
+    "feature",
+    newHead,
+    s.checkoutsDir,
+    [],
+  );
   expect(again).toEqual({
     ok: false,
     reason: `checkout diverged from PR head: ${first.path}`,
@@ -266,7 +305,13 @@ test("a fallback holding commits the PR head has moved past is refused, not rese
   const newHead = git(s.origin, "rev-parse", "HEAD");
   git(s.origin, "checkout", "-q", "main");
 
-  const again = resolveCheckout(s.clone, "feature", newHead, s.checkoutsDir);
+  const again = resolveCheckout(
+    s.clone,
+    "feature",
+    newHead,
+    s.checkoutsDir,
+    [],
+  );
   expect(again.ok).toBe(false);
   if (again.ok) throw new Error("unexpected ok");
   expect(again.reason).toContain(`${first.path} holds unpicked work`);
@@ -287,9 +332,21 @@ test("a worktree at the slug of a different branch is refused, never adopted", (
   const shaOf = (name: string) => git(s.origin, "rev-parse", name);
   git(s.origin, "checkout", "-q", "main");
 
-  const a = resolveCheckout(s.clone, "feat/x", shaOf("feat/x"), s.checkoutsDir);
+  const a = resolveCheckout(
+    s.clone,
+    "feat/x",
+    shaOf("feat/x"),
+    s.checkoutsDir,
+    [],
+  );
   if (!a.ok) throw new Error(a.reason);
-  const b = resolveCheckout(s.clone, "feat-x", shaOf("feat-x"), s.checkoutsDir);
+  const b = resolveCheckout(
+    s.clone,
+    "feat-x",
+    shaOf("feat-x"),
+    s.checkoutsDir,
+    [],
+  );
   expect(b.ok).toBe(false);
   if (b.ok) throw new Error("unexpected ok");
   expect(b.reason).toContain("holds refs/heads/feat/x");
@@ -317,7 +374,7 @@ test("a registered worktree whose directory is gone is pruned, not wedged on", (
 // policy walks away from, a keypress must walk into.
 
 const visit = (s: ReturnType<typeof scenario>) =>
-  visitCheckout(s.clone, "feature", s.checkoutsDir);
+  visitCheckout(s.clone, "feature", s.checkoutsDir, []);
 
 test("visit: a dirty checkout is where the user is taken", () => {
   const s = scenario();
