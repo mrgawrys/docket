@@ -411,7 +411,9 @@ const tick: Command = (args) =>
       console.error("usage: docket tick KEY N");
       return 1;
     }
-    console.log(tickTodo(ctx.paths.statePath, key, Number(n) - 1));
+    console.log(
+      tickTodo(ctx.paths.statePath, key, Number(n) - 1, { onlyTick: true }),
+    );
     return 0;
   });
 

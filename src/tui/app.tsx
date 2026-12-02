@@ -544,10 +544,19 @@ export function App({
     reload();
   };
 
+  // The row shows the to-do open until its removal finishes: a second press must not queue another.
+  const removingTodos = useRef(new Set<string>());
   const tick = (key: string, entry: Entry, i: number) => {
     const todo = entry.todos?.[i];
-    if (todo?.worktree && !todo.done)
-      return run(`removing ${todo.worktree}`, () => actions.tick(key, i));
+    if (todo?.worktree && !todo.done) {
+      const id = `${key}\n${todo.worktree}`;
+      if (removingTodos.current.has(id))
+        return setStatus(`still removing ${todo.worktree}…`);
+      removingTodos.current.add(id);
+      return run(`removing ${todo.worktree}`, () =>
+        actions.tick(key, i).finally(() => removingTodos.current.delete(id)),
+      );
+    }
     setStatus(tickTodo(paths.statePath, key, i));
     reload();
   };

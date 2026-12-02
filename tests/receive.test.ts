@@ -1000,6 +1000,14 @@ test("a closed PR's worktree with a scratch file is kept as a to-do; ticking it 
   );
   expect(existsSync(wt)).toBe(false);
   expect(git(clone, "branch", "--list", "feature")).toBe("");
+
+  // a second press queued behind the first must not reopen the to-do
+  expect(sb.run(["tick", "mine:testorg/demo#7", "1"]).out.trim()).toBe(
+    `already done: ${e.todos[0].text}`,
+  );
+  const after = sb.state()["mine:testorg/demo#7"];
+  expect(after.todos[0].done).toBe(true);
+  expect(after.status).toBe("done");
 });
 
 test("merge never removes the clone's main working tree, even with the branch checked out", () => {

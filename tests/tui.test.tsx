@@ -643,3 +643,42 @@ test("ticking a worktree to-do hands the removal to the background; a plain one 
   expect(todos.map((t: { done?: boolean }) => !!t.done)).toEqual([false, true]);
   ui.unmount();
 });
+
+test("a second tick on a worktree to-do still being removed queues nothing", async () => {
+  const ticks: number[] = [];
+  let finish = () => {};
+  const ui = mount(
+    {
+      "mine:acme/a#1": entry({
+        status: "finished",
+        todos: [{ text: "kept /wt", source: "cleanup", worktree: "/wt" }],
+      }),
+    },
+    false,
+    JSON.stringify(cfg),
+    undefined,
+    {
+      tick: (_k, i) => {
+        ticks.push(i);
+        return new Promise((r) => {
+          finish = () => r({ code: 0 });
+        });
+      },
+    },
+  );
+  ui.stdin.write("\t");
+  await Bun.sleep(20);
+  ui.stdin.write("\t");
+  await Bun.sleep(20);
+  ui.stdin.write("1");
+  await Bun.sleep(20);
+  ui.stdin.write("1");
+  await Bun.sleep(20);
+  expect(ticks).toEqual([0]);
+  finish();
+  await Bun.sleep(20);
+  ui.stdin.write("1");
+  await Bun.sleep(20);
+  expect(ticks).toEqual([0, 0]);
+  ui.unmount();
+});
