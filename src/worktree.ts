@@ -204,9 +204,8 @@ export function ownedBranch(entry: Entry): string | undefined {
   return owns ? entry.branch : undefined;
 }
 
-// The branch retiring a mine entry's worktree at path takes with it: the one
-// docket created, or whatever the user's own worktree (never in worktrees[])
-// had checked out.
+// The branch a mine entry's worktree takes with it: the one docket created, or
+// whatever the user's own worktree (never in worktrees[]) had checked out.
 export function retiredBranch(
   key: string,
   entry: Entry,

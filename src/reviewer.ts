@@ -199,12 +199,10 @@ export function cleanupEntry(
   const list = listWorktrees(clone);
 
   const recorded = entry.worktrees ?? [];
-  // The pr-<number> fallback exists for review entries written before paths
-  // were recorded; a mine entry's checkout may be the user's own worktree.
+  // Never the pr-<number> guess for a mine entry: it could be the user's own.
   const paths =
     recorded.length || mine ? recorded : legacyWorktrees(list, number);
-  // A review's worktree is the agent's scratch copy; a mine entry's copies
-  // may hold a run's commits or the user's work.
+  // A review's worktree is the agent's scratch copy, never worth keeping.
   const targets: Target[] = paths.map((path) => ({
     path,
     branch: retiredBranch(key, entry, path, list),
