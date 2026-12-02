@@ -69,9 +69,7 @@ export function parseBgId(output: string): string | null {
 
 // A finished row's session_id is a receive run's, stored under the checkout.
 export function agentSessionIds(entry: Entry): string[] {
-  const ids = [entry.agent_session];
-  if (entry.status !== "finished") ids.push(entry.session_id);
-  return ids.filter((id): id is string => !!id);
+  return entry.agent_session ? [entry.agent_session] : [];
 }
 
 export function liveAgentFor(entry: Entry, agents: Agent[]): Agent | undefined {

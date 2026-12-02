@@ -91,7 +91,7 @@ test("parseBgId: finds the id past the service line and the woke note", () => {
   expect(parseBgId("Starting background service…\nerror: nope")).toBeNull();
 });
 
-test("liveAgentFor: agent_session first, then session_id — never a finished row's session_id", () => {
+test("liveAgentFor: only the agent docket recorded, never one on session_id", () => {
   const a = (sessionId: string, state: string): Agent => ({
     id: sessionId,
     sessionId,
@@ -108,11 +108,8 @@ test("liveAgentFor: agent_session first, then session_id — never a finished ro
   expect(liveAgentFor(e, [a("run", "working"), a("bg", "done")])?.id).toBe(
     "bg",
   );
-  expect(liveAgentFor(e, [a("run", "working"), a("bg", "stopped")])?.id).toBe(
-    "run",
-  );
   expect(
-    liveAgentFor({ ...e, status: "finished" }, [a("run", "working")]),
+    liveAgentFor(e, [a("run", "working"), a("bg", "stopped")]),
   ).toBeUndefined();
   expect(agentSessionIds({ ...e, status: "finished" })).toEqual(["bg"]);
 });

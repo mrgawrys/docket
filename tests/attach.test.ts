@@ -88,13 +88,11 @@ test("chooseSession: a live agent on agent_session comes first", () => {
   });
 });
 
-test("chooseSession: then a live agent on session_id", () => {
-  const e = entry({ session_id: "run", agent_session: "bg" });
+test("chooseSession: a live agent on session_id that docket never recorded is not attached to", () => {
+  const e = entry({ session_id: "run" });
   expect(chooseSession(e, [agent("run", "blocked")])).toEqual({
-    kind: "attach",
-    id: "abcd1234",
+    kind: "resume",
     sessionId: "run",
-    cwd: "/r",
   });
 });
 
