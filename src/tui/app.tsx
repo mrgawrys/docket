@@ -1074,7 +1074,10 @@ function useAgentViews(
   const anyAgent = entries.some((e) => e.agent_session);
   // biome-ignore lint/correctness/useExhaustiveDependencies: tick asks for another listing
   useEffect(() => {
-    if (!anyAgent) return;
+    if (!anyAgent) {
+      setViews((v) => (v.size ? new Map() : v));
+      return;
+    }
     if (inFlight.current) {
       again.current = true;
       return;
