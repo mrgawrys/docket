@@ -299,6 +299,58 @@ export const scenarios: Record<string, Scenario> = {
     },
     hint: "tab cycles the review queue, your PRs and finished",
   },
+  agents: {
+    description:
+      "rows with background agents: working, waiting on a permission, done, and none",
+    config: cfg({ "testorg/api": "repos/api" }),
+    state: {
+      "testorg/api#501": entry({
+        title: "Retry webhooks with backoff",
+        local_path: "repos/api",
+        session_id: "agent-working",
+        agent_session: "agent-working",
+        updated_at: "2026-08-20T09:00:00Z",
+      }),
+      "testorg/api#502": entry({
+        title: "Drop the legacy CSV export",
+        local_path: "repos/api",
+        session_id: "agent-blocked",
+        agent_session: "agent-blocked",
+        updated_at: "2026-08-20T10:00:00Z",
+      }),
+      "testorg/api#503": entry({
+        status: "changes-requested",
+        title: "Paginate the audit log",
+        local_path: "repos/api",
+        session_id: "agent-done",
+        agent_session: "agent-done",
+        updated_at: "2026-08-20T11:00:00Z",
+      }),
+      "testorg/api#504": entry({
+        title: "Bump the TLS minimum to 1.2",
+        local_path: "repos/api",
+        updated_at: "2026-08-20T12:00:00Z",
+      }),
+    },
+    env: {
+      CLAUDE_AGENTS_JSON: JSON.stringify(
+        [
+          ["agent-working", "working", "busy"],
+          ["agent-blocked", "blocked", "waiting"],
+          ["agent-done", "done", "idle"],
+        ].map(([sessionId, state, status], i) => ({
+          id: `a${i}a${i}a${i}a${i}`,
+          sessionId,
+          cwd: "/tmp",
+          kind: "background",
+          name: sessionId,
+          state,
+          status,
+        })),
+      ),
+    },
+    hint: "K stops the selected row's agent (in the demo, enter needs a real claude)",
+  },
   finished: {
     description:
       "merged PRs with follow-ups: hook to-dos with ticket links, After-merge notes, a failed hook",
