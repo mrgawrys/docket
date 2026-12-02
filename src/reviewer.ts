@@ -385,6 +385,17 @@ export function runPlan(ctx: Ctx, key: string, entry: Entry): RunPlan {
   };
 }
 
+// gh.env carries GH_TOKEN when gh_account is pinned — claude runs gh itself
+// The DOCKET_* dirs make the agent's `report` land in this docket's state.
+export function runEnv(ctx: Ctx): Record<string, string> {
+  return {
+    ...ctx.gh.env,
+    ...claudeEnv(ctx.cfg),
+    DOCKET_CONFIG_DIR: ctx.paths.configDir,
+    DOCKET_STATE_DIR: ctx.paths.stateDir,
+  };
+}
+
 // The body of one run — runs inside the detached `docket exec` process.
 export async function execReview(ctx: Ctx, key: string): Promise<number> {
   const { statePath } = ctx.paths;
@@ -438,14 +449,7 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
     ? listWorktrees(localPath).map((w) => w.path)
     : [];
 
-  // gh.env carries GH_TOKEN when gh_account is pinned — claude runs gh itself
-  // The DOCKET_* dirs make the agent's `report` land in this docket's state.
-  const env = {
-    ...ctx.gh.env,
-    ...claudeEnv(ctx.cfg),
-    DOCKET_CONFIG_DIR: ctx.paths.configDir,
-    DOCKET_STATE_DIR: ctx.paths.stateDir,
-  };
+  const env = runEnv(ctx);
   const runLog = runLogPath(ctx.paths, key);
   mkdirSync(dirname(runLog), { recursive: true });
   const proc = Bun.spawn(

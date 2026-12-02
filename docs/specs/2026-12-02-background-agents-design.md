@@ -19,13 +19,22 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
 
 - Claude Code has background sessions: `claude --bg [--resume <sid>]` returns
   at once and prints a short id; `claude attach <id>` opens one in the terminal;
-  `claude agents --json --all` lists them (`id`, `sessionId`, `cwd`, `name`,
-  `state`); `claude stop` and `claude rm` both **keep the conversation**.
+  `claude agents --json` lists the live ones (`id`, `sessionId`, `cwd`, `name`,
+  `state`, `status`); `--all` adds exited sessions under their last state, so a
+  stopped session can still say `done`. `claude stop` and `claude rm` both
+  **keep the conversation**; `stop` returns once the session is stopped, and
+  `rm` left a git worktree cwd in place.
 - `--bg --resume <sid>` on a session that is not running continues it under the
-  same id. On one that is running it starts a copy.
+  same id. On one that is running it starts a copy — and so does resuming a
+  stopped background session with any extra flag (`-n`, a prompt).
+- `--bg` manages the session id: it ignores `--session-id`. A new session's id
+  is learned from `claude agents --json` by the short id `--bg` printed.
 - States found in the binary: `starting working idle blocked waiting done
-  stopped failed error exited`. Observed: `working`, `done`. `done` means the
-  turn finished and the session waits for its next message — it is still alive.
+  stopped failed error exited`. Observed: `working` (`status: busy`), `done`
+  (`idle`), and `blocked` for two things — a permission prompt (`status:
+  waiting`) and a session with no message since it started (`status: idle`),
+  which is what a resumed or prompt-less session reports. `done` means the turn
+  finished and the session waits for its next message — it is still alive.
 - Inside `attach`, Ctrl+C mid-turn interrupts the agent. Ctrl+C cannot be
   rebound in Claude Code, and there is no detach action.
 - Wrapping `attach` in a PTY (`Bun.spawn({ terminal })`), swallowing Ctrl+C and
@@ -84,7 +93,7 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
 TUI ─enter─► suspend hand-off (unchanged) ─► docket attach <key>
                                                ├─ resolve: live agent? attach it
                                                │           else --bg --resume <session_id or agent_session>
-                                               │           else --bg --session-id <new uuid> [prompt]
+                                               │           else --bg -n <name> -- <prompt>, session id read back by short id
                                                ├─ record agent_session + attach pid on the row
                                                ├─ PTY around `claude attach <id>`
                                                └─ Ctrl+C → SIGTERM attach, reset terminal, clear attach pid, exit 0
@@ -99,8 +108,8 @@ TUI ─► claude agents --json ─► state per row ─► label / ◦ marker
 
 | Unit | Does | Depends on |
 |---|---|---|
-| **Agents client** (new module) | List (`claude agents --json --all`), start (`--bg --resume` / `--bg --session-id`), stop, remove. Reports `unavailable` on a non-zero exit or unparseable JSON. One env builder shared with headless runs. | `claudeBin`, `claudeEnv`, `ctx.gh.env` |
-| **State mapping** (pure) | Claude state → row display: `starting`/`working` → `agent working`; `blocked`/`waiting` → `agent needs you`; `idle`/`done` → `◦`; anything else or absent → no live agent. | — |
+| **Agents client** (new module) | List (`claude agents --json`), start (`--bg --resume` / `--bg -n <name> -- <prompt>`), stop, remove. Reports `unavailable` on a non-zero exit or unparseable JSON. One env builder shared with headless runs. | `claudeBin`, `claudeEnv`, `ctx.gh.env` |
+| **State mapping** (pure) | Claude state → row display: `starting`/`working` → `agent working`; `blocked`/`waiting` → `agent needs you`, except `blocked` with `status: idle` (nothing written to it yet) → `◦`; `idle`/`done` → `◦`; anything else or absent → no live agent. | — |
 | **Session choice** (pure) | Which conversation Enter opens: live agent > `session_id` > `agent_session` > a new one. Which cwd it runs in (unchanged from today's three builders). | State mapping |
 | **Retire rule** (pure) | Given a row's agent state and attach pid: `stop` or `untrack`. Used by run start, dismiss, retire, `K`, last to-do. | State mapping |
 | **Ctrl+C detector** (pure) | `isCtrlC(bytes)`: `0x03` or `ESC[99;5u` (optional `:event` suffix), anywhere in the chunk. | — |
@@ -112,8 +121,10 @@ TUI ─► claude agents --json ─► state per row ─► label / ◦ marker
 - **Resume (review/receive row):** `agent_session = session_id`; `--bg --resume`
   keeps the id, so a docket restart finds the agent by matching
   `agents[].sessionId`.
-- **Fresh chat (mine row, no session):** docket generates a uuid and starts
-  `claude --bg --session-id <uuid>` in the checkout.
+- **Fresh chat (mine row, no session):** `claude --bg -n <name> -- "Ready when
+  you are."` in the checkout; `agent_session` is the `sessionId` that
+  `claude agents --json` lists for the short id `--bg` printed. If the listing
+  lacks it, attach by short id anyway and record nothing.
 - **Follow-ups (finished row):** same, in the clone, with the follow-ups prompt.
 
 ### The PTY wrapper
@@ -185,14 +196,11 @@ resize, re-attach, a clean fish prompt afterwards.
 - doctor: the new warning check, with tests.
 - A minor release — a user meets new row states and changed Enter behaviour.
 
-## To verify during the build
+## Verified during the build
 
-- Whether `claude --bg --session-id <uuid>` with no prompt starts an idle
-  session (the fresh-chat path). If not, start it with a short opening prompt.
-- That `blocked`/`waiting` mean "needs you" — trigger a permission prompt in a
-  background session and read its state.
-- That `claude rm` leaves a git worktree cwd alone, as it left a plain checkout.
-- That `claude stop` returns only once the session has stopped.
+The four open questions — a prompt-less `--bg` session, the permission-prompt
+state, `rm` on a worktree cwd, `stop` returning only once stopped — are
+answered in the facts above.
 
 ## Deferred
 

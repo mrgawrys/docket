@@ -10,7 +10,8 @@ import { join } from "node:path";
 // GH_PR_VIEW_FAIL, GH_AUTH_STATUS_TEXT, GH_ORG_LIST, GH_ORG_LIST_FAIL,
 // GH_MINE_SEARCH_JSON, GH_PR_MINE_JSON, GH_PR_HOOK_JSON, GH_PR_HEADREF_JSON, GH_THREADS_JSON,
 // GH_REVIEW_COMMENTS_JSON,
-// CLAUDE_FAIL, CLAUDE_EMIT_DENIAL, CLAUDE_LOGGED_OUT. The gh shim logs every
+// CLAUDE_FAIL, CLAUDE_EMIT_DENIAL, CLAUDE_LOGGED_OUT, CLAUDE_AGENTS_JSON,
+// CLAUDE_AGENTS_FAIL, CLAUDE_BG_ID, CLAUDE_BG_FAIL, CLAUDE_WATCH_PATH. The gh shim logs every
 // invocation (with the GH_TOKEN it saw) to GH_CALLS; the claude shim records
 // its calls, the prompt, CLAUDE_CONFIG_DIR, and the state of testorg/demo#7 at
 // call time.
@@ -119,6 +120,27 @@ if [ "$1" = --help ]; then
   [ "\${CLAUDE_NO_NAME_FLAG:-0}" = 1 ] || echo "  -n, --name <name>  Set a display name for this session"
   exit 0
 fi
+# background sessions: none of these is a review run, so all answer above the
+# CLAUDE_CALLS line. AGENT_CALLS gets one JSON line per call.
+case "$1" in agents|attach|stop|rm|--bg)
+  bun -e 'const fs=require("fs"),e=process.env;fs.appendFileSync(e.AGENT_CALLS,JSON.stringify({argv:process.argv.slice(1),cwd:process.cwd(),cfgdir:e.CLAUDE_CONFIG_DIR||"",token:e.GH_TOKEN||"",stateDir:e.DOCKET_STATE_DIR||"",configDir:e.DOCKET_CONFIG_DIR||"",watched:e.CLAUDE_WATCH_PATH?fs.existsSync(e.CLAUDE_WATCH_PATH):null})+String.fromCharCode(10))' -- "$@"
+esac
+if [ "$1" = agents ]; then
+  [ "\${CLAUDE_AGENTS_FAIL:-0}" = 1 ] && { echo "error: unknown command 'agents'" >&2; exit 1; }
+  printf '%s\\n' "\${CLAUDE_AGENTS_JSON:-[]}"
+  exit 0
+fi
+if [ "$1" = --bg ]; then
+  [ "\${CLAUDE_BG_FAIL:-0}" = 1 ] && { echo "error: background sessions unavailable" >&2; exit 1; }
+  name=""; prev=""
+  for a in "$@"; do [ "$prev" = -n ] && name="$a"; prev="$a"; done
+  echo "Starting background service…" >&2
+  echo "backgrounded · \${CLAUDE_BG_ID:-0a1b2c3d}\${name:+ · $name}"
+  exit 0
+fi
+if [ "$1" = stop ]; then echo "stopped $2"; exit 0; fi
+if [ "$1" = rm ]; then echo "removed $2"; exit 0; fi
+[ "$1" = attach ] && exit 0
 # the auth probe is not a review run — it must not land in CLAUDE_CALLS
 if [ "$1" = auth ] && [ "$2" = status ]; then
   if [ "\${CLAUDE_LOGGED_OUT:-0}" = 1 ]; then
@@ -211,6 +233,7 @@ export function materialize(root: string): SandboxDirs {
     WATCHDOG_CAPTURE: capture("watchdog-capture"),
     GHTOKEN_CAPTURE: capture("ghtoken-capture"),
     STATUS_AT_CALL: capture("status-at-call"),
+    AGENT_CALLS: capture("agent-calls"),
   };
 
   return { root, configDir, stateDir, binDir, env };

@@ -14,6 +14,24 @@ export const RUNNER_REPORT_ALLOW = reportAllowEntry(RUNNER_SELF);
 // The gh/claude/launchctl shims live in dev/sandbox.ts, shared with the demo
 // sandbox; this harness adds the capture-file accessors and run helpers on top.
 
+// One background-session call the fake claude saw (agents, --bg, stop, rm,
+// attach). `watched`: whether CLAUDE_WATCH_PATH existed at the time.
+export interface AgentCall {
+  argv: string[];
+  cwd: string;
+  cfgdir: string;
+  token: string;
+  stateDir: string;
+  configDir: string;
+  watched: boolean | null;
+}
+
+export const readAgentCalls = (env: Record<string, string>): AgentCall[] =>
+  readFileSync(env.AGENT_CALLS!, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+
 export interface Sandbox {
   tmp: string;
   env: Record<string, string>;
@@ -50,6 +68,7 @@ export interface Sandbox {
   ghTokenCapture(): string;
   ghCalls(): string[];
   statusAtCall(): string;
+  agentCalls(): AgentCall[];
   gitInitDemo(): void;
 }
 
@@ -135,6 +154,7 @@ export function makeSandbox(): Sandbox {
     ghCalls: () =>
       readFileSync(env.GH_CALLS!, "utf8").split("\n").filter(Boolean),
     statusAtCall: () => readFileSync(env.STATUS_AT_CALL!, "utf8").trim(),
+    agentCalls: () => readAgentCalls(env),
     gitInitDemo() {
       const g = (...a: string[]) =>
         Bun.spawnSync(["git", "-C", demoRepo, ...a], {
