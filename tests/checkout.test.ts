@@ -374,7 +374,7 @@ test("a registered worktree whose directory is gone is pruned, not wedged on", (
 // policy walks away from, a keypress must walk into.
 
 const visit = (s: ReturnType<typeof scenario>) =>
-  visitCheckout(s.clone, "feature", s.checkoutsDir, []);
+  visitCheckout(s.clone, "feature", s.checkoutsDir);
 
 test("visit: a dirty checkout is where the user is taken", () => {
   const s = scenario();

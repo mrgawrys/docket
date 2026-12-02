@@ -10,9 +10,11 @@ import {
 } from "./config";
 import { isAllowed, isWriteShaped, type DenialGroup } from "./denials";
 import { handoffPrompt } from "./handoff";
-import { cleanupEntry, type Ctx, type Kept } from "./reviewer";
+import { addKeptTodos } from "./hooks";
+import { cleanupEntry, type Ctx } from "./reviewer";
 import {
   bareKey,
+  entryKind,
   isLiveReview,
   loadState,
   normalizeKey,
@@ -97,7 +99,7 @@ export function finishedPrompt(key: string, e: Entry): string {
       : [],
   );
   return [
-    `My PR ${bareKey(key)} merged: ${e.title ?? ""} ${e.url ?? ""}`.trim(),
+    `${entryKind(key) === "mine" ? "My PR" : "PR"} ${bareKey(key)} ${e.done_reason ?? "was dismissed in docket"}: ${e.title ?? ""} ${e.url ?? ""}`.trim(),
     "",
     "Its follow-ups, tracked in docket:",
     ...todos,
@@ -210,17 +212,10 @@ export function buildHandoff(
 export function dismissKey(ctx: Ctx, key: string): string {
   setStatus(ctx.paths.statePath, key, "done");
   const kept = cleanupEntry(ctx, key, "DISMISS");
-  const pathsWith = (reason: Kept["reason"]) =>
-    kept.filter((k) => k.reason === reason).map((k) => k.path);
-  const held = pathsWith("has-commits");
-  const failed = pathsWith("failed");
-  const notes = [
-    ...(held.length ? [`kept ${held.join(", ")} (has commits)`] : []),
-    ...(failed.length ? [`could not remove ${failed.join(", ")}`] : []),
-  ];
-  return notes.length
-    ? `dismissed ${key} — ${notes.join("; ")}`
-    : `dismissed ${key}`;
+  if (!kept.length) return `dismissed ${key}`;
+  addKeptTodos(ctx.paths.statePath, key, kept);
+  setStatus(ctx.paths.statePath, key, "finished");
+  return `dismissed ${key} — kept ${kept.map((k) => k.path).join(", ")}; its to-dos are in Finished`;
 }
 
 export function killEntry(

@@ -139,8 +139,7 @@ export function prepareCheckout(
   );
   if (!r.ok) return r;
   // Fallback or tracking worktree alike, a copy docket made records the head
-  // it was handed: the keep guard tells one holding someone's commits from
-  // one holding nothing by whether its HEAD has moved off this.
+  // it was handed.
   const base = r.fallback?.base ?? r.created;
   patchEntry(ctx.paths.statePath, key, {
     checkout_path: r.path,

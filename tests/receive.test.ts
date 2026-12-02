@@ -14,6 +14,7 @@ import {
   receivePrompt,
   shouldAutoRun,
 } from "../src/receive";
+import { tickTodo } from "../src/hooks";
 import type { Entry } from "../src/state";
 import { makeSandbox, RUNNER_REPORT_ALLOW, type Sandbox } from "./harness";
 
@@ -600,7 +601,7 @@ test("dismissing a mine entry frees its branch for the next receive", async () =
   await sb.waitEntry("mine:testorg/demo#7", (x) => x.status === "ready");
 });
 
-test("a dirty checkout of docket's own blocks the run, and is still docket's to clean up", async () => {
+test("a dirty checkout of docket's own blocks the run, and dismissing it leaves a to-do that removes it", async () => {
   const sb = makeSandbox();
   const { clone, mineJson } = prScenario(sb);
 
@@ -623,9 +624,25 @@ test("a dirty checkout of docket's own blocks the run, and is still docket's to 
   );
   expect(again.error).toBe(`checkout dirty: ${realpathSync(e.checkout_path)}`);
 
-  expect(sb.run(["dismiss", "mine:testorg/demo#7"]).code).toBe(0);
+  // the uncommitted change is something to lose: kept, as a to-do
+  const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
+  expect(d.out).toContain(`kept ${e.checkout_path}`);
+  expect(existsSync(e.checkout_path)).toBe(true);
+  const kept = sb.state()["mine:testorg/demo#7"];
+  expect(kept.status).toBe("finished");
+  expect(kept.todos).toEqual([
+    {
+      text: `kept ${e.checkout_path} — 1 uncommitted change; commit or drop them. Tick to remove the worktree.`,
+      source: "cleanup",
+      worktree: e.checkout_path,
+    },
+  ]);
+
+  expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toBe(
+    "mine:testorg/demo#7: all done",
+  );
   expect(existsSync(e.checkout_path)).toBe(false);
-  expect(git(clone, "branch", "--list", "feature")).toBe("");
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
 });
 
 test("the branch docket created is deleted even after its worktree was removed by hand", async () => {
@@ -708,9 +725,11 @@ test("dismiss keeps a fallback the run committed in, and says so", async () => {
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`kept ${e.checkout_path} (has commits)`);
-  expect(d.out).not.toContain("could not remove");
+  expect(d.out).toContain(`kept ${e.checkout_path}`);
   expect(existsSync(e.checkout_path)).toBe(true);
+  expect(sb.state()["mine:testorg/demo#7"].todos[0].text).toContain(
+    "1 commit never landed; cherry-pick or drop them",
+  );
   // the point of a detached copy: the author reaches the commit from the clone
   expect(git(clone, "cat-file", "-t", fixSha)).toBe("commit");
 });
@@ -747,11 +766,12 @@ test("a fallback's commits survive a later run that resolved in place", async ()
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`kept ${fallbackPath} (has commits)`);
+  expect(d.out).toContain(`kept ${fallbackPath}`);
+  expect(existsSync(fallbackPath)).toBe(true);
   expect(git(clone, "cat-file", "-t", fixSha)).toBe("commit");
 });
 
-test("a checkout git can no longer read is a removal failure, not a keep", () => {
+test("a checkout git can no longer read is kept, and the to-do names the error", () => {
   const sb = makeSandbox();
   const { clone } = prScenario(sb);
   // the directory outlived its worktree record — a pruned admin file, a
@@ -773,8 +793,17 @@ test("a checkout git can no longer read is a removal failure, not a keep", () =>
 
   const d = sb.run(["dismiss", "mine:testorg/demo#7"]);
   expect(d.code).toBe(0);
-  expect(d.out).toContain(`could not remove ${stale}`);
-  expect(d.out).not.toContain("has commits");
+  expect(d.out).toContain(`kept ${stale}`);
+  expect(existsSync(stale)).toBe(true);
+  const todo = sb.state()["mine:testorg/demo#7"].todos[0];
+  expect(todo.text).toContain("could not inspect it (");
+  expect(todo.text).toContain("not a git repository");
+
+  // git refuses to remove what it does not know: the to-do stays open
+  expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toStartWith(
+    `could not remove ${stale}: `,
+  );
+  expect(sb.state()["mine:testorg/demo#7"].todos[0].done).toBeUndefined();
 });
 
 test("a newly discovered PR does not re-address the feedback it arrived with", async () => {
@@ -858,4 +887,136 @@ test("a note applies to the run it was given for, not to every run after it", as
     (x) => x.status === "ready" && !x.note,
   );
   expect(sb.promptCapture()).not.toContain("skip the perf comments");
+});
+
+// Cleanup when the PR is over: one check decides what a worktree would lose.
+const over = (state: "MERGED" | "CLOSED", headRefOid: string) =>
+  JSON.stringify({ state, headRefOid, headRefName: "feature", reviews: [] });
+
+test("merge removes a copy whose commit landed only as the PR head", async () => {
+  const sb = makeSandbox();
+  const { clone, mineJson } = prScenario(sb);
+  git(clone, "checkout", "-q", "feature");
+  writeFileSync(join(clone, "f.txt"), "uncommitted local work\n");
+  sb.run(["receive", "testorg/demo#7"], { GH_PR_MINE_JSON: mineJson });
+  const e = await sb.waitEntry(
+    "mine:testorg/demo#7",
+    (x) => x.status === "ready",
+  );
+  writeFileSync(join(e.checkout_path, "f.txt"), "the fix\n");
+  git(e.checkout_path, "commit", "-qam", "address the feedback");
+  const fixSha = git(e.checkout_path, "rev-parse", "HEAD");
+  // squash-merged, branch deleted: no remote ref holds the fix, the PR head does
+  expect(
+    sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", fixSha) }).code,
+  ).toBe(0);
+  expect(existsSync(e.checkout_path)).toBe(false);
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
+  // the author's own checkout is the clone's main working tree: untouched
+  expect(git(clone, "status", "--porcelain")).toContain("f.txt");
+});
+
+test("merge removes the user's worktree, lockfile noise and branch included", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", wt, "feature");
+  writeFileSync(join(wt, "pnpm-lock.yaml"), "rewritten by an install\n");
+  sb.writeState({
+    "mine:testorg/demo#7": {
+      status: "open",
+      branch: "feature",
+      local_path: clone,
+      checkout_path: realpathSync(wt),
+      hooks: {},
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  expect(
+    sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) }).code,
+  ).toBe(0);
+  expect(existsSync(wt)).toBe(false);
+  expect(git(clone, "branch", "--list", "feature")).toBe("");
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
+});
+
+test("a closed PR's worktree with a scratch file is kept as a to-do; ticking it removes the worktree", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  const wt = realpathSync(
+    (() => {
+      const p = join(sb.tmp, "user-wt");
+      git(clone, "worktree", "add", "-q", p, "feature");
+      return p;
+    })(),
+  );
+  writeFileSync(join(wt, "scratch.md"), "notes\n");
+  sb.writeState({
+    "mine:testorg/demo#7": {
+      status: "open",
+      branch: "feature",
+      local_path: clone,
+      checkout_path: wt,
+      hooks: {},
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  sb.run(["sync"], { GH_PR_MINE_JSON: over("CLOSED", headSha) });
+  const e = sb.state()["mine:testorg/demo#7"];
+  expect(existsSync(wt)).toBe(true);
+  expect(git(clone, "branch", "--list", "feature")).toContain("feature");
+  expect(e.status).toBe("finished");
+  expect(e.done_reason).toBe("closed");
+  expect(e.todos).toEqual([
+    {
+      text: `kept ${wt} — 1 uncommitted change; commit or drop them. Tick to remove the worktree.`,
+      source: "cleanup",
+      worktree: wt,
+    },
+  ]);
+
+  expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toBe(
+    "mine:testorg/demo#7: all done",
+  );
+  expect(existsSync(wt)).toBe(false);
+});
+
+test("merge never removes the clone's main working tree, even with the branch checked out", () => {
+  const sb = makeSandbox();
+  const { clone, headSha } = prScenario(sb);
+  git(clone, "checkout", "-q", "feature");
+  sb.writeState({
+    "mine:testorg/demo#7": {
+      status: "open",
+      branch: "feature",
+      local_path: clone,
+      checkout_path: clone,
+      hooks: {},
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  sb.run(["sync"], { GH_PR_MINE_JSON: over("MERGED", headSha) });
+  expect(existsSync(join(clone, "f.txt"))).toBe(true);
+  expect(git(clone, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("done");
+});
+
+test("dismiss never touches the user's own worktree, the PR may still be open", () => {
+  const sb = makeSandbox();
+  const { clone } = prScenario(sb);
+  const wt = join(sb.tmp, "user-wt");
+  git(clone, "worktree", "add", "-q", wt, "feature");
+  sb.writeState({
+    "mine:testorg/demo#7": {
+      status: "open",
+      branch: "feature",
+      local_path: clone,
+      checkout_path: realpathSync(wt),
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  expect(sb.run(["dismiss", "mine:testorg/demo#7"]).out.trim()).toBe(
+    "dismissed mine:testorg/demo#7",
+  );
+  expect(existsSync(wt)).toBe(true);
 });

@@ -6,6 +6,7 @@ import {
   type PrMineInfo,
 } from "./github";
 import {
+  addKeptTodos,
   fireEvent,
   isDue,
   mergeTodos,
@@ -252,7 +253,12 @@ async function syncMine(
   if (d.kind === "done") {
     if (info.state === "MERGED" && !(await fireMerged(ctx, key, entry)))
       return true;
-    await retire(ctx, key, info.state === "MERGED" ? "merged" : "closed");
+    await retire(
+      ctx,
+      key,
+      info.state === "MERGED" ? "merged" : "closed",
+      info.headRefOid,
+    );
     return true;
   }
 
@@ -353,33 +359,28 @@ async function fireMerged(
   return true;
 }
 
-// The PR is over: mark the entry done — or finished, while to-dos remain —
-// and retire what the review left on disk. A copy kept for its commits is the one thing the user must hear about
-// now — the entry is about to leave every list they look at.
+// The PR is over: retire what it left on disk, then mark the entry done — or
+// finished, while to-dos remain. A worktree kept for what it would lose
+// becomes one of those to-dos: the entry is about to leave every list the
+// user looks at.
 async function retire(
   ctx: Ctx,
   key: string,
   reason: "merged" | "closed",
+  head?: string,
 ): Promise<void> {
+  const kept = cleanupEntry(ctx, key, "SYNC", { userWorktree: true, head });
+  if (kept.length) addKeptTodos(ctx.paths.statePath, key, kept);
   const e = loadState(ctx.paths.statePath)[key];
-  if (e && reason === "merged" && openTodos(e).length)
+  if (e && (reason === "merged" || kept.length) && openTodos(e).length)
     patchEntry(ctx.paths.statePath, key, {
       status: "finished",
       done_reason: reason,
     });
   else markDone(ctx.paths.statePath, key, reason);
-  const held = cleanupEntry(ctx, key, "SYNC")
-    .filter((k) => k.reason === "has-commits")
-    .map((k) => k.path);
   ctx.log(
     `SYNC ${key}: PR ${reason} — marked ${loadState(ctx.paths.statePath)[key]?.status ?? "done"}`,
   );
-  if (held.length)
-    await notify(
-      ctx.cfg,
-      `docket: ${bareKey(key)} ${reason}`,
-      `kept ${held.join(", ")} — it has commits to cherry-pick`,
-    );
   ctx.counters.synced++;
 }
 

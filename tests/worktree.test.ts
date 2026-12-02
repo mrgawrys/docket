@@ -5,7 +5,6 @@ import { join } from "node:path";
 import {
   inspectWorktree,
   landedShas,
-  nothingToLose,
   parseWorktrees,
   pickReviewWorktrees,
 } from "../src/worktree";
@@ -108,14 +107,13 @@ test("inspectWorktree: changes under ignored paths don't count, anything else do
   mkdirSync(join(r.wt, "docs", "plans"), { recursive: true });
   writeFileSync(join(r.wt, "docs", "plans", "p.md"), "plan\n");
   expect(inspectWorktree(r.wt, IGNORE)).toEqual({ changes: [], unlanded: 0 });
-  expect(nothingToLose(inspectWorktree(r.wt, IGNORE))).toBe(true);
 
   writeFileSync(join(r.wt, "scratch.md"), "mine\n");
   expect(inspectWorktree(r.wt, IGNORE)).toEqual({
     changes: ["?? scratch.md"],
     unlanded: 0,
   });
-  expect(inspectWorktree(r.wt, []).changes).toEqual([
+  expect(inspectWorktree(r.wt, [])).toHaveProperty("changes", [
     " M pnpm-lock.yaml",
     "?? docs/",
     "?? scratch.md",
@@ -134,18 +132,15 @@ test("inspectWorktree: commits on a remote ref or in a landed sha have landed; l
   git(r.wt, "add", "b.txt");
   git(r.wt, "commit", "-qm", "local");
   expect(inspectWorktree(r.wt, IGNORE)).toEqual({ changes: [], unlanded: 1 });
-  expect(nothingToLose(inspectWorktree(r.wt, IGNORE))).toBe(false);
 
   // squash-merged and the branch deleted: only the PR head says it landed
   const head = git(r.wt, "rev-parse", "HEAD");
-  expect(inspectWorktree(r.wt, IGNORE, [head]).unlanded).toBe(0);
+  expect(inspectWorktree(r.wt, IGNORE, [head])).toHaveProperty("unlanded", 0);
 });
 
 test("inspectWorktree: a git failure is an error, never nothing to lose", () => {
   const tmp = mkdtempSync(join(tmpdir(), "docket-nogit-"));
-  const v = inspectWorktree(tmp, IGNORE);
-  expect("error" in v).toBe(true);
-  expect(nothingToLose(v)).toBe(false);
+  expect("error" in inspectWorktree(tmp, IGNORE)).toBe(true);
   expect("error" in inspectWorktree(join(tmp, "gone"), IGNORE)).toBe(true);
   const r = repo();
   expect("error" in inspectWorktree(r.wt, IGNORE, ["f".repeat(40)])).toBe(true);
@@ -161,7 +156,9 @@ test("landedShas: a head missing locally is fetched from the pull ref, else left
   git(r.origin, "update-ref", "refs/pull/7/head", sha);
   git(r.origin, "checkout", "-q", "main");
 
-  expect(landedShas(r.clone, sha, "8")).toEqual([]);
-  expect(landedShas(r.clone, sha, "7")).toEqual([sha]);
-  expect(landedShas(r.clone, sha, "7")).toEqual([sha]);
+  const missing = landedShas(r.clone, sha, "8");
+  expect(missing.shas).toEqual([]);
+  expect(missing.error).toContain("could not fetch the PR head");
+  expect(landedShas(r.clone, sha, "7")).toEqual({ shas: [sha] });
+  expect(landedShas(r.clone, sha, "7")).toEqual({ shas: [sha] });
 });

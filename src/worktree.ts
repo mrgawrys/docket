@@ -101,10 +101,6 @@ export function inspectWorktree(
   };
 }
 
-export const nothingToLose = (
-  v: WorktreeVerdict | { error: string },
-): boolean => !("error" in v) && !v.changes.length && !v.unlanded;
-
 // The PR's head sha as a landed commit, fetched from GitHub's pull ref when
 // the clone lacks it. Squash merges delete the branch, so without it pushed
 // work reads as unpushed. Unreachable → left out, which errs toward keeping.
@@ -112,9 +108,13 @@ export function landedShas(
   clone: string,
   sha: string,
   number: string,
-): string[] {
+): { shas: string[]; error?: string } {
   const has = () => git(clone, ["cat-file", "-e", `${sha}^{commit}`]).ok;
-  if (has()) return [sha];
-  git(clone, ["fetch", "origin", `refs/pull/${number}/head`]);
-  return has() ? [sha] : [];
+  if (has()) return { shas: [sha] };
+  const f = git(clone, ["fetch", "origin", `refs/pull/${number}/head`]);
+  if (has()) return { shas: [sha] };
+  return {
+    shas: [],
+    error: `could not fetch the PR head: ${f.err.split("\n").at(-1) || "not on GitHub's pull ref"}`,
+  };
 }

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeSync,
 } from "node:fs";
@@ -17,6 +18,7 @@ import {
   effectiveReviewPrompt,
   GH_API_WRITE_DENY,
   ghBin,
+  ignoreDirtyPaths,
   permissionMode,
   reportAllowEntry,
   runLogPath,
@@ -44,9 +46,12 @@ import {
 } from "./state";
 import { summaryInstruction } from "./summary";
 import {
+  inspectWorktree,
+  landedShas,
   parseWorktrees,
   pickReviewWorktrees,
   type WorktreeInfo,
+  type WorktreeVerdict,
 } from "./worktree";
 
 // Fixed worktree hygiene wraps a configurable task body. The preamble (work in
@@ -130,100 +135,182 @@ function legacyWorktrees(clone: string, number: string): string[] {
     .filter((p) => basename(p) === `pr-${number}`);
 }
 
-// A worktree cleanup left standing, and why — a deliberate keep reads nothing
-// like a failure to the person who asked for the dismissal.
-export type Kept = { path: string; reason: "failed" | "has-commits" };
+// A worktree cleanup left standing, and why, in words the user reads.
+export type Kept = { path: string; why: string };
 
-const headOf = (wt: string): string | null => runGit(["rev-parse", "HEAD"], wt);
+const plural = (n: number, word: string): string =>
+  `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// Remove one worktree, or say what it left standing. A copy whose HEAD has
-// moved off the head it was created at holds commits that exist nowhere else
-// until the author cherry-picks them: that one is kept, not removed. Which
-// makes a worktree the user has been working in via `s` as safe as a
-// fallback the agent committed to.
+// Why a worktree must stay, or null when removing it loses nothing.
+function lossOf(
+  v: WorktreeVerdict | { error: string },
+  fetchError?: string,
+): string | null {
+  if ("error" in v) return `could not inspect it (${v.error})`;
+  const why = [
+    ...(v.unlanded
+      ? [
+          `${plural(v.unlanded, "commit")} never landed; cherry-pick or drop them` +
+            (fetchError ? ` (${fetchError})` : ""),
+        ]
+      : []),
+    ...(v.changes.length
+      ? [
+          `${plural(v.changes.length, "uncommitted change")}; commit or drop them`,
+        ]
+      : []),
+  ];
+  return why.length ? why.join("; ") : null;
+}
+
+// What decides whether a mine entry's worktrees hold anything to lose.
+type Guard = { ignore: string[]; landed: string[]; fetchError?: string };
+
+// Remove one worktree, or say what it left standing. Under a guard, one
+// holding anything to lose is kept rather than removed.
 function removeWorktree(
   ctx: Ctx,
   clone: string,
   wt: string,
-  entry: Entry | undefined,
+  guard: Guard | undefined,
   key: string,
   logPrefix: string,
 ): Kept | null {
   if (!existsSync(wt)) return null; // already gone; prune will drop the admin record
-  const base = entry?.fallback_bases?.[wt];
-  if (base) {
-    // A path git can no longer read a HEAD from holds nothing to keep — let
-    // `worktree remove` say why instead of reporting a keep that preserved
-    // nothing.
-    const head = headOf(wt);
-    if (head !== null && head !== base) {
-      ctx.log(`${logPrefix} ${key}: kept worktree ${wt} — it has commits`);
-      return { path: wt, reason: "has-commits" };
+  if (guard) {
+    const why = lossOf(
+      inspectWorktree(wt, guard.ignore, guard.landed),
+      guard.fetchError,
+    );
+    if (why) {
+      ctx.log(`${logPrefix} ${key}: kept worktree ${wt} — ${why}`);
+      return { path: wt, why };
     }
   }
   const p = Bun.spawnSync(
     ["git", "-C", clone, "worktree", "remove", "--force", wt],
     { stderr: "pipe" },
   );
-  appendFileSync(ctx.paths.logPath, p.stderr.toString());
+  const err = p.stderr.toString();
+  appendFileSync(ctx.paths.logPath, err);
   ctx.log(
     p.exitCode === 0
       ? `${logPrefix} ${key}: removed worktree ${wt}`
       : `${logPrefix} ${key}: could not remove worktree ${wt}`,
   );
-  return p.exitCode === 0 ? null : { path: wt, reason: "failed" };
+  if (p.exitCode === 0) return null;
+  const last = err.trim().split("\n").at(-1);
+  return { path: wt, why: `could not remove it${last ? ` (${last})` : ""}` };
 }
+
+function deleteBranch(
+  ctx: Ctx,
+  clone: string,
+  branch: string,
+  key: string,
+  logPrefix: string,
+): void {
+  const d = Bun.spawnSync(["git", "-C", clone, "branch", "-D", branch], {
+    stderr: "pipe",
+  });
+  if (d.exitCode === 0)
+    ctx.log(`${logPrefix} ${key}: deleted branch ${branch}`);
+}
+
+// The user's own linked worktree of the PR branch — never the clone's main
+// working tree — and its branch with it, once it holds nothing to lose.
+function removeUserWorktree(
+  ctx: Ctx,
+  clone: string,
+  entry: Entry,
+  guard: Guard,
+  key: string,
+  logPrefix: string,
+): Kept | null {
+  const path = entry.checkout_path;
+  if (!path || (entry.worktrees ?? []).includes(path) || !existsSync(path))
+    return null;
+  const real = realpathSync(path);
+  const list = listWorktrees(clone);
+  const i = list.findIndex(
+    (w) => existsSync(w.path) && realpathSync(w.path) === real,
+  );
+  if (i <= 0) return null; // not a worktree of this clone, or its main one
+  const kept = removeWorktree(ctx, clone, path, guard, key, logPrefix);
+  if (kept) return kept;
+  const branch = list[i]!.branch?.replace(/^refs\/heads\//, "");
+  if (branch) deleteBranch(ctx, clone, branch, key, logPrefix);
+  return null;
+}
+
+export type CleanupOpts = {
+  // The PR is over: the user's own worktree of it goes too.
+  userWorktree?: boolean;
+  // The PR's final head, which counts as landed.
+  head?: string;
+};
 
 // Retire an entry's on-disk artifacts: its run log and the worktree(s) the
 // review created — by their recorded absolute paths, wherever the agent put
 // them, falling back to the pr-<number> convention for legacy entries.
 // Returns the worktrees still standing: the log records them, but only a
 // caller can put them somewhere the user is actually looking.
-export function cleanupEntry(ctx: Ctx, key: string, logPrefix: string): Kept[] {
+export function cleanupEntry(
+  ctx: Ctx,
+  key: string,
+  logPrefix: string,
+  opts: CleanupOpts = {},
+): Kept[] {
   rmSync(runLogPath(ctx.paths, key), { force: true });
   const { number } = splitKey(key);
   const entry = loadState(ctx.paths.statePath)[key];
   const clone = entry?.local_path;
-  if (!clone || !existsSync(clone)) return [];
+  if (!entry || !clone || !existsSync(clone)) return [];
+  const mine = entryKind(key) === "mine";
 
-  const recorded = entry?.worktrees ?? [];
+  const recorded = entry.worktrees ?? [];
   // The pr-<number> fallback exists for review entries written before paths
   // were recorded. A mine entry's checkout may be the user's own worktree —
-  // only what worktrees[] records (docket-created) may ever be deleted.
+  // only what worktrees[] records (docket-created) is removed without asking
+  // whether it is the user's.
   const targets =
-    recorded.length || entryKind(key) === "mine"
-      ? recorded
-      : legacyWorktrees(clone, number);
+    recorded.length || mine ? recorded : legacyWorktrees(clone, number);
+  // A review's worktree is the agent's scratch copy; a mine entry's copies
+  // may hold a run's commits or the user's work.
+  let guard: Guard | undefined;
+  if (mine) {
+    const landed = opts.head
+      ? landedShas(clone, opts.head, number)
+      : { shas: [] };
+    guard = {
+      ignore: ignoreDirtyPaths(ctx.cfg),
+      landed: landed.shas,
+      fetchError: landed.error,
+    };
+  }
   const kept = targets
-    .map((wt) => removeWorktree(ctx, clone, wt, entry, key, logPrefix))
+    .map((wt) => removeWorktree(ctx, clone, wt, guard, key, logPrefix))
     .filter((k) => k !== null);
-
-  Bun.spawnSync(["git", "-C", clone, "worktree", "prune"], { stderr: "pipe" });
 
   // A checkout docket created also created its branch (`worktree add -b`), and
   // `worktree remove` leaves that ref behind — which sends every later receive
-  // for the same PR to a fallback. Only a branch docket created is ever
-  // deleted; the user's own is not ours to touch, and a fallback is detached
-  // and created none. Entries from before branch_owned was recorded: an owned
-  // checkout that is not a fallback created its branch.
+  // for the same PR to a fallback. A fallback is detached and created none.
+  // Entries from before branch_owned was recorded: an owned checkout that is
+  // not a fallback created its branch.
   const ownsBranch =
-    entry?.branch_owned ??
-    (!!entry?.checkout_path &&
+    entry.branch_owned ??
+    (!!entry.checkout_path &&
       recorded.includes(entry.checkout_path) &&
       !entry.checkout_fallback);
-  if (
-    entryKind(key) === "mine" &&
-    entry?.branch &&
-    ownsBranch &&
-    !kept.length
-  ) {
-    const d = Bun.spawnSync(
-      ["git", "-C", clone, "branch", "-D", entry.branch],
-      { stderr: "pipe" },
-    );
-    if (d.exitCode === 0)
-      ctx.log(`${logPrefix} ${key}: deleted branch ${entry.branch}`);
+  if (mine && entry.branch && ownsBranch && !kept.length)
+    deleteBranch(ctx, clone, entry.branch, key, logPrefix);
+
+  if (guard && opts.userWorktree) {
+    const k = removeUserWorktree(ctx, clone, entry, guard, key, logPrefix);
+    if (k) kept.push(k);
   }
+
+  Bun.spawnSync(["git", "-C", clone, "worktree", "prune"], { stderr: "pipe" });
   return kept;
 }
 

@@ -62,9 +62,8 @@ export interface Entry {
   // ignore_dirty_paths — someone else's, which the run must not commit.
   checkout_noise?: boolean;
   // The head each copy docket made was handed, by path — a detached fallback,
-  // a tracking worktree, one a visit created. A HEAD past it means someone
-  // committed work that lives nowhere else yet. Kept for as long as the copy
-  // stands, whatever later runs resolve to.
+  // a tracking worktree, one a visit created. No longer what decides whether
+  // cleanup keeps a copy — inspectWorktree does.
   fallback_bases?: Record<string, string>;
   // docket created the branch itself (`worktree add -b`), so the ref is
   // docket's to delete at cleanup. Written once; never derived from where a

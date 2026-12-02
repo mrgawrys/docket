@@ -29,8 +29,7 @@ export type CheckoutResult =
       // the one path that creates the branch (`worktree add -b`) — that ref
       // is docket's to delete at cleanup, wherever later runs end up
       ownsBranch?: boolean;
-      // the head a freshly created copy stands at, for the keep guard: a HEAD
-      // past it means someone committed work that lives nowhere else
+      // the head a freshly created copy stands at
       created?: string;
       // set when path is docket's copy instead of the user's checkout: the PR
       // head it stands for, and why the user's was passed over
@@ -132,8 +131,8 @@ function fallbackWorktree(
     if ("err" in c) return fail("git rev-list", c.err);
     // Reset only a copy holding nothing the PR is missing. One holding an
     // earlier run's unpicked work is reused as it stands while it still
-    // contains the PR head — and refused once it doesn't, since the agent and
-    // the keep guard would be told it stands at a head it never reached.
+    // contains the PR head — and refused once it doesn't, since the agent
+    // would be told it stands at a head it never reached.
     const held = !!status.out || c.ahead > 0;
     if (held && c.missing > 0)
       return {

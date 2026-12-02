@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { prView, type GhCtx } from "./github";
 import type { Paths } from "./config";
-import type { Ctx } from "./reviewer";
+import type { Ctx, Kept } from "./reviewer";
 import {
   loadState,
   patchEntry,
@@ -33,7 +33,9 @@ export interface Todo {
   text: string;
   link?: string;
   done?: boolean;
-  source: "note" | "hook" | "manual";
+  source: "note" | "hook" | "manual" | "cleanup";
+  // A worktree cleanup kept: ticking the to-do removes it.
+  worktree?: string;
 }
 
 export interface HookOutput {
@@ -205,11 +207,54 @@ export function addTodo(statePath: string, key: string, text: string): string {
   return `added: ${text}`;
 }
 
+// Each kept worktree as a to-do, except one an open to-do already names.
+export function addKeptTodos(
+  statePath: string,
+  key: string,
+  kept: Kept[],
+): void {
+  const cur = loadState(statePath)[key]?.todos ?? [];
+  const named = new Set(
+    cur.filter((t) => !t.done && t.worktree).map((t) => t.worktree),
+  );
+  const fresh = kept
+    .filter((k) => !named.has(k.path))
+    .map(
+      (k): Todo => ({
+        text: `kept ${k.path} — ${k.why}. Tick to remove the worktree.`,
+        source: "cleanup",
+        worktree: k.path,
+      }),
+    );
+  if (fresh.length) patchEntry(statePath, key, { todos: [...cur, ...fresh] });
+}
+
+// null once the worktree is gone; otherwise why it is not.
+function removeKeptWorktree(
+  clone: string | undefined,
+  wt: string,
+): string | null {
+  if (!clone || !existsSync(clone)) return "no local clone";
+  const p = Bun.spawnSync(
+    existsSync(wt)
+      ? ["git", "-C", clone, "worktree", "remove", "--force", wt]
+      : ["git", "-C", clone, "worktree", "prune"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  if (p.exitCode === 0) return null;
+  return p.stderr.toString().trim().split("\n").at(-1) || "git failed";
+}
+
 // Tick or untick to-do i (0-based); the last one ticked retires the entry.
+// Ticking a kept worktree's to-do removes the worktree first.
 export function tickTodo(statePath: string, key: string, i: number): string {
   const e = loadState(statePath)[key];
   const todo = e?.todos?.[i];
   if (!e || !todo) return `${key}: no to-do ${i + 1}`;
+  if (todo.worktree && !todo.done) {
+    const err = removeKeptWorktree(e.local_path, todo.worktree);
+    if (err) return `could not remove ${todo.worktree}: ${err}`;
+  }
   const todos = toggleTodo(e.todos!, i);
   const left = todos.filter((t) => !t.done).length;
   patchEntry(statePath, key, {
