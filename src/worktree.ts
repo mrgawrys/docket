@@ -99,9 +99,8 @@ export const listWorktrees = (clone: string): WorktreeInfo[] => {
 const lines = (out: string): string[] => (out ? out.split("\n") : []);
 
 export type WorktreeChanges = {
-  // porcelain lines outside the ignored paths
   changes: string[];
-  // whether anything under the ignored paths changed too
+  // something changed under the ignored paths too
   noise: boolean;
 };
 
@@ -133,8 +132,7 @@ export type WorktreeVerdict = WorktreeChanges & {
   unlanded: number;
 };
 
-// What removing the worktree at path would lose. Any git failure is an error,
-// which every caller treats as "something to lose".
+// Callers treat an error as something to lose.
 export function inspectWorktree(
   path: string,
   ignore: string[],
@@ -156,9 +154,7 @@ export function inspectWorktree(
 
 const FETCH_TIMEOUT_MS = 30_000;
 
-// The PR's head sha as a landed commit, fetched from GitHub's pull ref when
-// the clone lacks it. Squash merges delete the branch, so without it pushed
-// work reads as unpushed. Unreachable → left out, which errs toward keeping.
+// Squash merges delete the branch: without the PR head, pushed work reads as unpushed.
 export function landedShas(
   clone: string,
   sha: string,

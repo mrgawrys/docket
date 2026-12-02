@@ -169,21 +169,15 @@ function userWorktree(entry: Entry, list: WorktreeInfo[]): string | undefined {
 }
 
 export type CleanupOpts = {
-  // The PR is over: the user's own worktree of it goes too.
   userWorktree?: boolean;
-  // The PR's final head, which counts as landed.
+  // the PR's final head, which counts as landed
   head?: string;
-  // Recorded as done_reason when something is kept.
   reason?: "merged" | "closed";
 };
 
 type Target = { path: string; branch?: string; guarded: boolean };
 
-// Retire an entry's on-disk artifacts: its run log and the worktree(s) the
-// review created — by their recorded absolute paths, wherever the agent put
-// them, falling back to the pr-<number> convention for legacy entries.
-// Each worktree left standing becomes a to-do and the entry `finished`, so it
-// stays where the user looks; the caller gets them back for its own message.
+// Each worktree left standing becomes a to-do, so the entry stays in Finished.
 export function cleanupEntry(
   ctx: Ctx,
   key: string,

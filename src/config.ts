@@ -48,9 +48,7 @@ export interface Config {
   ignore_dirty_paths?: string[];
 }
 
-// Git pathspec globs, relative to a worktree root, whose changes are noise:
-// they neither make a checkout too dirty to run in nor hold a worktree back
-// from removal. Set, the key replaces this list; [] turns ignoring off.
+// Installs rewrite lockfiles: that churn is never work to keep.
 export const DEFAULT_IGNORE_DIRTY_PATHS = [
   "**/pnpm-lock.yaml",
   "**/package-lock.json",
