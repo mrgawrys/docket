@@ -77,6 +77,10 @@ function mount(
       if (real) setStatus(p.statePath, k, "done");
       return { code: 0, message: `dismissed ${k}` };
     },
+    tick: async (k, i) => {
+      calls.push(`tick:${k}:${i}`);
+      return { code: 0 };
+    },
     kill: (k) => {
       calls.push(`kill:${k}`);
       return `${k}: killed`;
@@ -611,5 +615,31 @@ test("re-sorting keeps the cursor on the same PR, so x still dismisses it", asyn
   ui.stdin.write("x");
   await Bun.sleep(20);
   expect(ui.calls).toEqual(["dismiss:acme/a#2"]);
+  ui.unmount();
+});
+
+test("ticking a worktree to-do hands the removal to the background; a plain one ticks at once", async () => {
+  const ui = mount({
+    "mine:acme/a#1": entry({
+      status: "finished",
+      todos: [
+        { text: "kept /wt", source: "cleanup", worktree: "/wt" },
+        { text: "a plain one", source: "manual" },
+      ],
+    }),
+  });
+  ui.stdin.write("\t");
+  await Bun.sleep(20);
+  ui.stdin.write("\t"); // into Finished
+  await Bun.sleep(20);
+  ui.stdin.write("1");
+  await Bun.sleep(20);
+  ui.stdin.write("2");
+  await Bun.sleep(20);
+  expect(ui.calls).toEqual(["tick:mine:acme/a#1:0"]);
+  const todos = JSON.parse(readFileSync(ui.paths.statePath, "utf8"))[
+    "mine:acme/a#1"
+  ].todos;
+  expect(todos.map((t: { done?: boolean }) => !!t.done)).toEqual([false, true]);
   ui.unmount();
 });

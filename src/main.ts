@@ -36,6 +36,7 @@ import { visitEntry } from "./visit";
 import { runTui, type ActionResult } from "./tui/app";
 import { childOwnsTerminal } from "./tui/suspend";
 import { handledKey, reportKey } from "./report";
+import { tickTodo } from "./hooks";
 import { hooksCommand } from "./hookscmd";
 import { promptCommand } from "./wizard/prompt";
 import { resolveConfig } from "./wizard/trigger";
@@ -402,6 +403,18 @@ const dismiss: Command = (args) =>
     return 0;
   });
 
+// internal: the TUI's tick of a worktree to-do, off its own process
+const tick: Command = (args) =>
+  withCtx(async (ctx) => {
+    const [key, n] = args;
+    if (!key || !n) {
+      console.error("usage: docket tick KEY N");
+      return 1;
+    }
+    console.log(tickTodo(ctx.paths.statePath, key, Number(n) - 1));
+    return 0;
+  });
+
 // Agent-facing: the key comes verbatim from the run's prompt, mine: prefix
 // and all, so it is taken as given rather than normalized.
 const report: Command = (args) =>
@@ -455,6 +468,7 @@ const commands: Record<string, Command> = {
   sync,
   poll,
   dismiss,
+  tick,
   report,
   handled,
   doctor,
@@ -496,9 +510,9 @@ async function main(): Promise<number> {
       const code = await runLogged(argv, (l) => lines.push(l));
       return { code, message: lines.at(-1) ?? `${verb} ${key} exited ${code}` };
     };
-    // Each chained: two quick dismisses would race on one clone's worktree
-    // lock, and two quick starts both pass the live-run check before either
-    // records its run.
+    // Each chained: two quick worktree removals would race on one clone's
+    // worktree lock, and two quick starts both pass the live-run check before
+    // either records its run.
     const chain = () => {
       let tail: Promise<unknown> = Promise.resolve();
       return (fn: () => Promise<ActionResult>): Promise<ActionResult> => {
@@ -507,7 +521,7 @@ async function main(): Promise<number> {
         return done;
       };
     };
-    const dismissing = chain();
+    const removing = chain();
     const starting = chain();
     return withCtx(
       (ctx) =>
@@ -531,8 +545,10 @@ async function main(): Promise<number> {
             },
             dismiss: (key) => {
               setStatus(ctx.paths.statePath, key, "done");
-              return dismissing(() => verbJob("dismiss", key));
+              return removing(() => verbJob("dismiss", key));
             },
+            tick: (key, i) =>
+              removing(() => verbJob("tick", key, String(i + 1))),
             kill: (key) => killEntry(ctx, key).message,
           },
           feed,

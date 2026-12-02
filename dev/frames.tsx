@@ -84,6 +84,10 @@ export async function renderFrames(
         calls.push(`dismiss:${k}`);
         return { code: 0, message: `dismissed ${k}` };
       },
+      tick: async (k, i) => {
+        calls.push(`tick:${k}:${i}`);
+        return { code: 0 };
+      },
       kill: (k) => {
         calls.push(`kill:${k}`);
         return `${k}: killed`;

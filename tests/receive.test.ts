@@ -977,7 +977,8 @@ test("a closed PR's worktree with a scratch file is kept as a to-do; ticking it 
     },
   ]);
 
-  expect(tickTodo(sb.statePath, "mine:testorg/demo#7", 0)).toBe(
+  // the TUI's tick runs as this verb, off the queue's process
+  expect(sb.run(["tick", "mine:testorg/demo#7", "1"]).out.trim()).toBe(
     "mine:testorg/demo#7: all done",
   );
   expect(existsSync(wt)).toBe(false);

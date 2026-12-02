@@ -87,6 +87,8 @@ export interface TuiActions {
   // Marks the entry done before its first await, so a reload right after the
   // call drops the row; the worktree removal finishes in the background.
   dismiss(key: string): Promise<ActionResult>;
+  // Ticks to-do i where ticking removes a worktree, in the background too.
+  tick(key: string, i: number): Promise<ActionResult>;
   // Returns what to tell the user: its own output goes to the console, which
   // Ink displaces above the frame where nobody is looking.
   kill(key: string): string;
@@ -542,6 +544,14 @@ export function App({
     reload();
   };
 
+  const tick = (key: string, entry: Entry, i: number) => {
+    const todo = entry.todos?.[i];
+    if (todo?.worktree && !todo.done)
+      return run(`removing ${todo.worktree}`, () => actions.tick(key, i));
+    setStatus(tickTodo(paths.statePath, key, i));
+    reload();
+  };
+
   // Reached from the queue and from the denials view, on the same terms.
   const handOff = (key: string, entry: Entry, groups: DenialGroup[]) => {
     const r = buildHandoff(entry, liveCfg, paths, key, groups, entryKind(key));
@@ -729,10 +739,7 @@ export function App({
         return setTodoFocus(Math.min(n - 1, todoFocus + 1));
       if (input === "k" || key.upArrow)
         return setTodoFocus(Math.max(0, todoFocus - 1));
-      if (key.return) {
-        setStatus(tickTodo(paths.statePath, current.key, todoFocus));
-        return reload();
-      }
+      if (key.return) return tick(current.key, current.entry, todoFocus);
       if (input === "o") return browse();
       if (input === "a") return setFooterInput({ kind: "todo", text: "" });
       return;
@@ -772,10 +779,8 @@ export function App({
         return setTodoFocus(Math.max(0, firstOpen));
       }
       if (input === "a") return setFooterInput({ kind: "todo", text: "" });
-      if (/^[1-9]$/.test(input)) {
-        setStatus(tickTodo(paths.statePath, current.key, Number(input) - 1));
-        return reload();
-      }
+      if (/^[1-9]$/.test(input))
+        return tick(current.key, current.entry, Number(input) - 1);
       if (input === "o") return browse();
       if (input === "x") return dismiss(current.key);
       return;
