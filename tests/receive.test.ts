@@ -799,6 +799,25 @@ test("a newly discovered PR does not re-address the feedback it arrived with", a
   expect(sb.state()["mine:testorg/demo#7"].status).toBe("changes-requested");
 });
 
+test("a hand-received PR is baselined like a discovered one: sync never re-runs its old feedback", async () => {
+  const sb = makeSandbox();
+  const { mineJson } = prScenario(sb, { receive_enabled: true });
+  const env = { GH_PR_MINE_JSON: mineJson };
+  expect(sb.run(["receive", "testorg/demo#7"], env).code).toBe(0);
+  const received = await sb.waitEntry(
+    "mine:testorg/demo#7",
+    (x) => x.status === "ready",
+  );
+  expect(received.review_at > "2026-07-19T10:00:00Z").toBe(true);
+  expect(received.hooks).toEqual({});
+  expect(sb.claudeCalls()).toBe(1);
+
+  // the 2026-07-19 review is the one the run just addressed
+  expect(sb.run(["sync"], env).code).toBe(0);
+  expect(sb.claudeCalls()).toBe(1);
+  expect(sb.state()["mine:testorg/demo#7"].status).toBe("ready");
+});
+
 test("a note applies to the run it was given for, not to every run after it", async () => {
   const sb = makeSandbox();
   const { mineJson } = prScenario(sb);

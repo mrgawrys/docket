@@ -13,8 +13,8 @@ import { startReview, type Ctx } from "./reviewer";
 import {
   loadState,
   mineKey,
+  newMineEntry,
   recordActivity,
-  timestamp,
   updateEntry,
   type State,
 } from "./state";
@@ -68,21 +68,16 @@ function discoverMine(ctx: Ctx, dry: boolean, known: State): void {
         String(c.number),
         "headRefName",
       );
-      updateEntry(ctx.paths.statePath, key, () => ({
-        status: "open",
-        title: c.title,
-        url: c.url,
-        local_path: ctx.cfg.repos[c.repo],
-        // Baseline the feedback cursor at discovery. Without it every review
-        // the PR ever got reads as new, and the next reconcile would address
-        // months-old feedback that is already in the branch.
-        review_at: timestamp(),
-        ...(info?.headRefName ? { branch: info.headRefName } : {}),
-        ...(c.isDraft ? { flags: ["draft"] } : {}),
-        ...(c.updatedAt ? { pr_updated_at: c.updatedAt } : {}),
-        hooks: {},
-        updated_at: timestamp(),
-      }));
+      updateEntry(ctx.paths.statePath, key, () =>
+        newMineEntry({
+          title: c.title,
+          url: c.url,
+          local_path: ctx.cfg.repos[c.repo],
+          branch: info?.headRefName,
+          isDraft: c.isDraft,
+          updatedAt: c.updatedAt,
+        }),
+      );
       ctx.log(`TRACK ${key}: authored PR — ${c.title}`);
     }
   }

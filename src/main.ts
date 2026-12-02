@@ -19,6 +19,7 @@ import { offCommand, onCommand } from "./scheduler";
 import {
   bareKey,
   mineKey,
+  newMineEntry,
   ensureState,
   entryKind,
   loadState,
@@ -291,12 +292,20 @@ const receiveKey = (
     }
     const info = fetchTitleUrl(ctx, key, out);
     if (!info) return 1;
-    updateEntry(ctx.paths.statePath, key, (e) => ({
-      ...(e ?? { status: "open" as const }),
-      title: info.title ?? e?.title ?? "",
-      url: info.url ?? e?.url ?? "",
-      updated_at: timestamp(),
-    }));
+    updateEntry(ctx.paths.statePath, key, (e) =>
+      e
+        ? {
+            ...e,
+            title: info.title ?? e.title ?? "",
+            url: info.url ?? e.url ?? "",
+            updated_at: timestamp(),
+          }
+        : newMineEntry({
+            title: info.title ?? "",
+            url: info.url ?? "",
+            local_path: ctx.cfg.repos[repo],
+          }),
+    );
     const entry = loadState(ctx.paths.statePath)[key]!;
     return receiveStartedMsg(
       ctx,

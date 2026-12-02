@@ -307,6 +307,31 @@ export function bareKey(key: string): string {
 
 export const mineKey = (key: string): string => `mine:${bareKey(key)}`;
 
+// Every newly tracked PR of the user's, however it arrived. The feedback
+// cursor starts now: without it every review the PR ever got reads as new,
+// and the next sync would re-address feedback already in the branch.
+export function newMineEntry(pr: {
+  title: string;
+  url: string;
+  local_path?: string;
+  branch?: string;
+  isDraft?: boolean;
+  updatedAt?: string;
+}): Entry {
+  return {
+    status: "open",
+    title: pr.title,
+    url: pr.url,
+    ...(pr.local_path ? { local_path: pr.local_path } : {}),
+    review_at: timestamp(),
+    ...(pr.branch ? { branch: pr.branch } : {}),
+    ...(pr.isDraft ? { flags: ["draft"] } : {}),
+    ...(pr.updatedAt ? { pr_updated_at: pr.updatedAt } : {}),
+    hooks: {},
+    updated_at: timestamp(),
+  };
+}
+
 export function normalizeKey(input: string): string {
   const prefix = input.startsWith("mine:") ? "mine:" : "";
   let key = input.slice(prefix.length);
