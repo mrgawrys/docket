@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import type { AgentView } from "../agents";
 import { denialChip } from "../denialview";
 import { entryKind, statusLabel, type Entry, type Status } from "../state";
 import { issueChip, receiveChip, riskChip, threadChip } from "../summary";
@@ -26,13 +27,31 @@ function windowStart(cursor: number, count: number, height: number): number {
   return Math.max(0, Math.min(cursor - Math.floor(height / 2), count - height));
 }
 
+// A busy agent replaces the row's status; a done one, still holding its
+// conversation, marks it.
+function statusCell(
+  key: string,
+  entry: Entry,
+  agent: AgentView,
+): { text: string; color?: string } {
+  if (agent === "working") return { text: "agent working", color: "cyan" };
+  if (agent === "needs-you")
+    return { text: "agent needs you", color: "yellow" };
+  return {
+    text: statusLabel(key, entry.status) + (agent === "done" ? " ◦" : ""),
+    color: STATUS_COLOR[entry.status],
+  };
+}
+
 export function Queue({
   rows,
+  agentOf = () => null,
   cursor,
   height,
   empty = "No pending reviews — p polls GitHub, S syncs, q quits.",
 }: {
   rows: Row[];
+  agentOf?: (entry: Entry) => AgentView;
   cursor: number;
   height: number;
   empty?: string;
@@ -71,6 +90,7 @@ export function Queue({
         const tail = mine
           ? receiveChip(entry.summary)
           : riskChip(entry.summary);
+        const status = statusCell(key, entry, agentOf(entry));
         return (
           // only the title may shrink; without this a long row pulls the
           // columns of that one row out of alignment with its neighbours
@@ -82,9 +102,10 @@ export function Queue({
                 {label({ key, entry }).padEnd(keyWidth)}
               </Text>
             </Box>
-            <Box width={18} flexShrink={0}>
-              <Text color={STATUS_COLOR[entry.status]} wrap="truncate-end">
-                {statusLabel(key, entry.status)}
+            {/* "changes-requested ◦" is 19, plus a gap */}
+            <Box width={20} flexShrink={0}>
+              <Text color={status.color} wrap="truncate-end">
+                {status.text}
               </Text>
             </Box>
             {/* fixed widths, so an entry with no summary leaves a gap rather

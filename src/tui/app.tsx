@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { ReadStream } from "node:tty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Feed, windowLines } from "../activity";
+import { type Agent, type AgentView, viewOf } from "../agents";
 import { readAssessment } from "../assessment";
 import { loginWarning } from "../auth";
 import {
@@ -90,6 +91,11 @@ export interface TuiActions {
   // Returns what to tell the user: its own output goes to the console, which
   // Ink displaces above the frame where nobody is looking.
   kill(key: string): string;
+  // claude's background sessions, for the rows' agent states.
+  agents(): Promise<Agent[] | "unavailable">;
+  // Stops and removes a row's agent, even a busy one; never one the user is
+  // attached to in another terminal.
+  stopAgent(key: string): Promise<ActionResult>;
 }
 
 const SORT_LABEL: Record<SortMode, string> = {
@@ -222,7 +228,7 @@ export function App({
   const hookCount = useMemo(() => listHooks(paths).length, [paths, generation]);
   // The other list's count is read in the same pass: the tab strip shows both.
   const [sort, setSort] = useState<SortMode>(initialSort);
-  const { rows, counts } = useMemo(() => {
+  const { rows, counts, tracked } = useMemo(() => {
     const state = loadState(paths.statePath);
     const of = (l: ListName) =>
       pendingEntries(state, l === "queue" ? "review" : l);
@@ -237,9 +243,11 @@ export function App({
         mine: of("mine").length,
         finished: of("finished").length,
       },
+      tracked: pendingEntries(state).map(([, e]) => e),
     };
     // generation is the invalidation signal for the state file's content
   }, [paths.statePath, list, sort, generation]);
+  const { agentOf, relistAgents } = useAgentViews(tracked, actions.agents);
   // Per-view cursors, so tabbing away and back lands where the user left.
   const [cursorKeys, setCursorKeys] = useState<
     Partial<Record<ListName, string>>
@@ -542,6 +550,20 @@ export function App({
     reload();
   };
 
+  const stopAgent = (key: string) =>
+    run(`stopping ${key}'s agent`, () =>
+      actions.stopAgent(key).finally(relistAgents),
+    );
+
+  // The last to-do ends the row's life, and its follow-ups agent with it.
+  const tick = (row: Row, i: number) => {
+    const message = tickTodo(paths.statePath, row.key, i);
+    setStatus(message);
+    if (message === `${row.key}: all done` && row.entry.agent_session)
+      void actions.stopAgent(row.key).finally(relistAgents);
+    reload();
+  };
+
   // Reached from the queue and from the denials view, on the same terms.
   const handOff = (key: string, entry: Entry, groups: DenialGroup[]) => {
     const r = buildHandoff(entry, liveCfg, paths, key, groups, entryKind(key));
@@ -729,10 +751,7 @@ export function App({
         return setTodoFocus(Math.min(n - 1, todoFocus + 1));
       if (input === "k" || key.upArrow)
         return setTodoFocus(Math.max(0, todoFocus - 1));
-      if (key.return) {
-        setStatus(tickTodo(paths.statePath, current.key, todoFocus));
-        return reload();
-      }
+      if (key.return) return tick(current, todoFocus);
       if (input === "o") return browse();
       if (input === "a") return setFooterInput({ kind: "todo", text: "" });
       return;
@@ -765,19 +784,21 @@ export function App({
       if (key.return) {
         const r = buildFinishedChat(current.key, current.entry, cfg);
         if ("error" in r) return setStatus(`${current.key}: ${r.error}`);
-        return request(r);
+        return request(attachRequest(current.key, r.cwd));
       }
       if ((input === "t" || key.rightArrow) && current.entry.todos?.length) {
         const firstOpen = current.entry.todos.findIndex((t) => !t.done);
         return setTodoFocus(Math.max(0, firstOpen));
       }
       if (input === "a") return setFooterInput({ kind: "todo", text: "" });
-      if (/^[1-9]$/.test(input)) {
-        setStatus(tickTodo(paths.statePath, current.key, Number(input) - 1));
-        return reload();
-      }
+      if (/^[1-9]$/.test(input)) return tick(current, Number(input) - 1);
       if (input === "o") return browse();
       if (input === "x") return dismiss(current.key);
+      if (input === "K") {
+        if (!current.entry.agent_session)
+          return setStatus(`${current.key}: no agent to stop`);
+        return stopAgent(current.key);
+      }
       return;
     }
     if (input === "n") return setFooterInput({ kind: "pr", text: "" });
@@ -814,18 +835,13 @@ export function App({
             if (!worktree || "missing" in worktree) return;
             const fresh = buildFreshChat(row.entry, cfg, worktree.path);
             if ("error" in fresh) return setStatus(`${row.key} ${fresh.error}`);
-            request(fresh);
+            request(attachRequest(row.key, fresh.cwd, worktree.path));
           })();
           return;
         }
         return setStatus(`${current.key} ${r.error}`);
       }
-      request({
-        argv: r.argv,
-        cwd: r.cwd,
-        env: r.env,
-        banner: `resuming ${current.key}`,
-      });
+      request(attachRequest(current.key, r.cwd));
       return;
     }
     if (input === "R" && kind === "mine") {
@@ -859,6 +875,8 @@ export function App({
     }
     if (input === "x") return dismiss(current.key);
     if (input === "K") {
+      if (!isLiveReview(current.entry) && current.entry.agent_session)
+        return stopAgent(current.key);
       setStatus(actions.kill(current.key));
       return reload();
     }
@@ -930,6 +948,7 @@ export function App({
         <>
           <Queue
             rows={rows}
+            agentOf={agentOf}
             cursor={cursor}
             height={queueHeight}
             empty={
@@ -1031,6 +1050,87 @@ export function runTui(
     };
   });
 }
+
+const AGENT_REFRESH_MS = 3000;
+
+// Each row's background agent, by its session id. Listed on mount — which
+// every hand-off remounts — then every few seconds while one is busy; never
+// while no row has an agent.
+function useAgentViews(
+  entries: Entry[],
+  list: () => Promise<Agent[] | "unavailable">,
+): { agentOf: (e: Entry) => AgentView; relistAgents: () => void } {
+  const [views, setViews] = useState<Map<string, AgentView>>(() => new Map());
+  const [tick, setTick] = useState(0);
+  const inFlight = useRef(false);
+  const again = useRef(false);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  const anyAgent = entries.some((e) => e.agent_session);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tick asks for another listing
+  useEffect(() => {
+    if (!anyAgent) return;
+    if (inFlight.current) {
+      again.current = true;
+      return;
+    }
+    inFlight.current = true;
+    list()
+      .then((agents) => {
+        if (!mounted.current) return;
+        const m = new Map<string, AgentView>();
+        if (agents !== "unavailable")
+          for (const a of agents) {
+            const v = viewOf(a);
+            if (v) m.set(a.sessionId, v);
+          }
+        setViews(m);
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlight.current = false;
+        if (again.current && mounted.current) {
+          again.current = false;
+          setTick((n) => n + 1);
+        }
+      });
+  }, [anyAgent, tick, list]);
+  const agentOf = useCallback(
+    (e: Entry): AgentView =>
+      (e.agent_session && views.get(e.agent_session)) ||
+      (e.session_id && views.get(e.session_id)) ||
+      null,
+    [views],
+  );
+  const busy = entries.some((e) => {
+    const v = agentOf(e);
+    return v === "working" || v === "needs-you";
+  });
+  useEffect(() => {
+    if (!busy) return;
+    const t = setTimeout(() => setTick((n) => n + 1), AGENT_REFRESH_MS);
+    return () => clearTimeout(t);
+  }, [busy, views]);
+  const relistAgents = useCallback(() => setTick((n) => n + 1), []);
+  return { agentOf, relistAgents };
+}
+
+// A work session opens through `docket attach`, which prints its own banner:
+// only it knows whether it fell back to a foreground session.
+const attachRequest = (
+  key: string,
+  cwd: string,
+  freshCwd?: string,
+): SuspendRequest => ({
+  argv: selfArgs("attach", key, ...(freshCwd ? ["--cwd", freshCwd] : [])),
+  cwd,
+  interactive: true,
+});
 
 // Ink's erase undercounts after the terminal rewraps a frame, so stale frames
 // pile up; suspend/resume is the only public way to force a full repaint.

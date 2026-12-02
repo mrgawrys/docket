@@ -81,6 +81,11 @@ function mount(
       calls.push(`kill:${k}`);
       return `${k}: killed`;
     },
+    agents: async () => [],
+    stopAgent: async (k) => {
+      calls.push(`stopAgent:${k}`);
+      return { code: 0, message: `${k}: agent stopped` };
+    },
   };
   const r = render(
     <App
@@ -125,6 +130,25 @@ test("destructive verbs act on the highlighted row, not the first one", async ()
   ui.stdin.write("K");
   await Bun.sleep(20);
   expect(ui.calls).toEqual(["dismiss:acme/two#2", "kill:acme/two#2"]);
+  ui.unmount();
+});
+
+test("K stops the highlighted row's agent, not its neighbour's", async () => {
+  const ui = mount({
+    "acme/one#1": entry({
+      agent_session: "bg-1",
+      updated_at: "2026-01-02T00:00:00Z",
+    }),
+    "acme/two#2": entry({
+      agent_session: "bg-2",
+      updated_at: "2026-01-01T00:00:00Z",
+    }),
+  });
+  ui.stdin.write("j");
+  await Bun.sleep(20);
+  ui.stdin.write("K");
+  await Bun.sleep(20);
+  expect(ui.calls).toEqual(["stopAgent:acme/two#2"]);
   ui.unmount();
 });
 
@@ -411,7 +435,7 @@ test("enter resolves denials only when there is no session to resume", async () 
   await Bun.sleep(20);
   ui.stdin.write("\r");
   await Bun.sleep(20);
-  expect(ui.requests[0]?.banner).toContain("resuming acme/one#1");
+  expect(ui.requests[0]?.argv.slice(-2)).toEqual(["attach", "acme/one#1"]);
 
   ui.stdin.write("k");
   await Bun.sleep(20);
