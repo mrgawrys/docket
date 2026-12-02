@@ -488,6 +488,16 @@ async function main(): Promise<number> {
         message: code === 0 ? undefined : `${name} exited ${code}`,
       };
     };
+    // A child for the same reason: removing a worktree is synchronous git.
+    // Chained, so two quick dismisses never race on one clone's worktree lock.
+    const dismissJob = async (key: string): Promise<ActionResult> => {
+      const lines: string[] = [];
+      const code = await runLogged(selfArgs("dismiss", key), (l) =>
+        lines.push(l),
+      );
+      return { code, message: lines.at(-1) ?? `dismiss ${key} exited ${code}` };
+    };
+    let dismissing: Promise<unknown> = Promise.resolve();
     return withCtx(
       (ctx) =>
         runTui(
@@ -509,7 +519,12 @@ async function main(): Promise<number> {
               const r = visitEntry(ctx, key, entry);
               return r.ok ? { path: r.path } : { reason: r.reason };
             },
-            dismiss: (key) => dismissKey(ctx, key),
+            dismiss: (key) => {
+              setStatus(ctx.paths.statePath, key, "done");
+              const done = dismissing.then(() => dismissJob(key));
+              dismissing = done.catch(() => {});
+              return done;
+            },
             kill: (key) => killEntry(ctx, key).message,
           },
           feed,

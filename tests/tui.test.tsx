@@ -72,10 +72,10 @@ function mount(
       calls.push("sync");
       return { code: 0 };
     },
-    dismiss: (k) => {
+    dismiss: async (k) => {
       calls.push(`dismiss:${k}`);
       if (real) setStatus(p.statePath, k, "done");
-      return `dismissed ${k}`;
+      return { code: 0, message: `dismissed ${k}` };
     },
     kill: (k) => {
       calls.push(`kill:${k}`);
@@ -151,6 +151,27 @@ test("the cursor holds its place when the row under it is dismissed", async () =
   // the second x lands on what took the vacated slot, never back at row 1 —
   // dismiss force-removes the PR's worktree, so a wrong target loses work
   expect(ui.calls).toEqual(["dismiss:acme/three#3", "dismiss:acme/two#2"]);
+  ui.unmount();
+});
+
+test("a dismiss still cleaning up leaves the queue free to act", async () => {
+  const state = {
+    "acme/one#1": entry({ title: "One", updated_at: "2026-01-02T00:00:00Z" }),
+    "acme/two#2": entry({ title: "Two", updated_at: "2026-01-01T00:00:00Z" }),
+  };
+  const calls: string[] = [];
+  const ui = mount(state, false, JSON.stringify(cfg), undefined, {
+    dismiss: (k) => {
+      calls.push(k);
+      setStatus(ui.paths.statePath, k, "done");
+      return new Promise(() => {});
+    },
+  });
+  ui.stdin.write("x");
+  await Bun.sleep(20);
+  ui.stdin.write("x");
+  await Bun.sleep(20);
+  expect(calls).toEqual(["acme/one#1", "acme/two#2"]);
   ui.unmount();
 });
 

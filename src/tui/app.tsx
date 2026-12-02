@@ -84,9 +84,11 @@ export interface TuiActions {
   // holds the branch — so a PR with nothing to receive yet still has a shell,
   // a diff and a claude to walk into.
   visit(key: string): Promise<{ path: string } | { reason: string }>;
-  // Both return what to tell the user: their own output goes to the console,
-  // which Ink displaces above the frame where nobody is looking.
-  dismiss(key: string): string;
+  // Marks the entry done before its first await, so a reload right after the
+  // call drops the row; the worktree removal finishes in the background.
+  dismiss(key: string): Promise<ActionResult>;
+  // Returns what to tell the user: its own output goes to the console, which
+  // Ink displaces above the frame where nobody is looking.
   kill(key: string): string;
 }
 
@@ -534,6 +536,11 @@ export function App({
       .finally(reload);
   };
 
+  const dismiss = (key: string) => {
+    run(`dismissing ${key}`, () => actions.dismiss(key));
+    reload();
+  };
+
   // Reached from the queue and from the denials view, on the same terms.
   const handOff = (key: string, entry: Entry, groups: DenialGroup[]) => {
     const r = buildHandoff(entry, liveCfg, paths, key, groups, entryKind(key));
@@ -769,10 +776,7 @@ export function App({
         return reload();
       }
       if (input === "o") return browse();
-      if (input === "x") {
-        setStatus(actions.dismiss(current.key));
-        return reload();
-      }
+      if (input === "x") return dismiss(current.key);
       return;
     }
     if (input === "n") return setFooterInput({ kind: "pr", text: "" });
@@ -852,10 +856,7 @@ export function App({
       const target = current.key;
       return run(`retrying ${target}`, () => actions.retry(target));
     }
-    if (input === "x") {
-      setStatus(actions.dismiss(current.key));
-      return reload();
-    }
+    if (input === "x") return dismiss(current.key);
     if (input === "K") {
       setStatus(actions.kill(current.key));
       return reload();
