@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materialize } from "../dev/sandbox";
@@ -8,11 +13,17 @@ import {
   parseAgents,
   parseBgId,
   removeAgent,
+  retireAgent,
+  retireDecision,
   startAgent,
   stopAgent,
   viewOf,
   type AgentsCli,
 } from "../src/agents";
+import { paths } from "../src/config";
+import { makeLogger } from "../src/log";
+import type { Ctx } from "../src/reviewer";
+import type { Entry } from "../src/state";
 import { readAgentCalls } from "./harness";
 
 test("viewOf: every known state, and an unknown one", () => {
@@ -177,4 +188,118 @@ test("stopAgent and removeAgent carry the env", async () => {
     expect(c.cfgdir).toBe("/cfg/work");
     expect(c.token).toBe("tok-work");
   }
+});
+
+test("retireDecision: each view × attached × force", () => {
+  for (const attached of [false, true])
+    for (const force of [false, true])
+      expect(retireDecision(null, attached, force)).toBe("none");
+  expect(retireDecision("done", false, false)).toBe("stop");
+  expect(retireDecision("working", false, false)).toBe("untrack");
+  expect(retireDecision("needs-you", false, false)).toBe("untrack");
+  expect(retireDecision("working", false, true)).toBe("stop");
+  expect(retireDecision("needs-you", false, true)).toBe("stop");
+  for (const view of ["done", "working", "needs-you"] as const)
+    for (const force of [false, true])
+      expect(retireDecision(view, true, force)).toBe("untrack");
+});
+
+const KEY = "testorg/demo#7";
+
+function retireSetup(entry: Partial<Entry>, agentState?: string) {
+  const dirs = materialize(mkdtempSync(join(tmpdir(), "docket-retire-")));
+  const p = paths({
+    DOCKET_CONFIG_DIR: dirs.configDir,
+    DOCKET_STATE_DIR: dirs.stateDir,
+  } as NodeJS.ProcessEnv);
+  writeFileSync(
+    p.statePath,
+    JSON.stringify({ [KEY]: { status: "ready", updated_at: "", ...entry } }),
+  );
+  const agents = agentState
+    ? [
+        {
+          id: "abcd1234",
+          sessionId: "bg",
+          cwd: "/r",
+          name: "n",
+          state: agentState,
+        },
+      ]
+    : [];
+  const log = makeLogger(p.logPath, () => {});
+  const ctx: Ctx = {
+    cfg: { orgs: [], repos: {}, claude_bin: dirs.env.CLAUDE_BIN },
+    paths: p,
+    log,
+    gh: {
+      gh: "gh",
+      log,
+      logPath: p.logPath,
+      env: { ...dirs.env, CLAUDE_AGENTS_JSON: JSON.stringify(agents) },
+    },
+    counters: { started: 0, failed: 0, skipped: 0, synced: 0 },
+    current: { key: "" },
+  };
+  return {
+    ctx,
+    calls: () => readAgentCalls(dirs.env).map((c) => c.argv.join(" ")),
+    entry: () => JSON.parse(readFileSync(p.statePath, "utf8"))[KEY],
+    log: () => readFileSync(p.logPath, "utf8"),
+  };
+}
+
+test("retireAgent: a done agent is stopped and removed, the row forgets it", async () => {
+  const s = retireSetup({ agent_session: "bg" }, "done");
+  expect(await retireAgent(s.ctx, KEY)).toBe("stopped");
+  expect(s.calls()).toEqual(["agents --json", "stop abcd1234", "rm abcd1234"]);
+  expect(s.entry().agent_session).toBeUndefined();
+});
+
+test("retireAgent: a working agent is left running untracked", async () => {
+  const s = retireSetup({ agent_session: "bg" }, "working");
+  expect(await retireAgent(s.ctx, KEY)).toBe("untracked");
+  expect(s.calls()).toEqual(["agents --json"]);
+  expect(s.log()).toContain(
+    `AGENT ${KEY}: left abcd1234 running untracked (it is working)`,
+  );
+  expect(s.entry().agent_session).toBeUndefined();
+});
+
+test("retireAgent: force stops a busy agent", async () => {
+  const s = retireSetup({ agent_session: "bg" }, "blocked");
+  expect(await retireAgent(s.ctx, KEY, { force: true })).toBe("stopped");
+  expect(s.calls()).toContain("stop abcd1234");
+});
+
+test("retireAgent: an attached agent is never stopped, even forced", async () => {
+  const s = retireSetup(
+    { agent_session: "bg", agent_attach_pid: process.pid },
+    "done",
+  );
+  expect(await retireAgent(s.ctx, KEY, { force: true })).toBe("untracked");
+  expect(s.calls()).toEqual(["agents --json"]);
+  expect(s.entry().agent_attach_pid).toBeUndefined();
+});
+
+test("retireAgent: a dead attach pid does not count as attached", async () => {
+  const s = retireSetup(
+    { agent_session: "bg", agent_attach_pid: 2 ** 22 + 12345 },
+    "done",
+  );
+  expect(await retireAgent(s.ctx, KEY)).toBe("stopped");
+});
+
+test("retireAgent: agents unavailable still clears the row", async () => {
+  const s = retireSetup({ agent_session: "bg", agent_attach_pid: 1 });
+  s.ctx.gh.env.CLAUDE_AGENTS_FAIL = "1";
+  expect(await retireAgent(s.ctx, KEY)).toBe("none");
+  expect(s.entry().agent_session).toBeUndefined();
+  expect(s.entry().agent_attach_pid).toBeUndefined();
+});
+
+test("retireAgent: a row without an agent never calls claude", async () => {
+  const s = retireSetup({});
+  expect(await retireAgent(s.ctx, KEY)).toBe("none");
+  expect(s.calls()).toEqual([]);
 });

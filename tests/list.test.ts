@@ -117,6 +117,65 @@ test("dismiss removes a recorded worktree wherever the agent put it", () => {
   expect(existsSync(wt)).toBe(false);
 });
 
+test("dismiss stops the row's agent before removing the worktree it runs in", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  const wt = join(sb.demoRepo, ".worktrees", "pr-7");
+  sb.writeState({
+    "testorg/demo#7": {
+      status: "ready",
+      agent_session: "bg",
+      local_path: sb.demoRepo,
+      worktrees: [wt],
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  const agents = [
+    { id: "abcd1234", sessionId: "bg", cwd: wt, name: "#7", state: "done" },
+  ];
+  const r = sb.run(["dismiss", "testorg/demo#7"], {
+    CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+    CLAUDE_WATCH_PATH: wt,
+  });
+  expect(r.code).toBe(0);
+  const stop = sb.agentCalls().find((c) => c.argv[0] === "stop");
+  expect(stop?.argv).toEqual(["stop", "abcd1234"]);
+  expect(stop?.watched).toBe(true);
+  expect(existsSync(wt)).toBe(false);
+  expect(sb.state()["testorg/demo#7"].agent_session).toBeUndefined();
+});
+
+test("stop-agent stops a busy agent, since the user asked", () => {
+  const sb = makeSandbox();
+  sb.writeState({
+    "testorg/demo#7": {
+      status: "ready",
+      agent_session: "bg",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  const agents = [
+    {
+      id: "abcd1234",
+      sessionId: "bg",
+      cwd: "/r",
+      name: "#7",
+      state: "working",
+    },
+  ];
+  const r = sb.run(["stop-agent", "testorg/demo#7"], {
+    CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+  });
+  expect(r.code).toBe(0);
+  expect(r.out.trim().split("\n").at(-1)).toBe("testorg/demo#7: agent stopped");
+  expect(sb.agentCalls().map((c) => c.argv.join(" "))).toEqual([
+    "agents --json",
+    "stop abcd1234",
+    "rm abcd1234",
+  ]);
+  expect(sb.state()["testorg/demo#7"].agent_session).toBeUndefined();
+});
+
 test("dismiss command rejects an unknown key instead of fabricating an entry", () => {
   const sb = makeSandbox();
   const r = sb.run(["dismiss", "nope/nope#1"]);

@@ -1,3 +1,8 @@
+import { claudeBin } from "./config";
+import { pidAlive } from "./proc";
+import { runEnv, type Ctx } from "./reviewer";
+import { loadState, updateEntry, type Entry } from "./state";
+
 export type AgentState =
   | "starting"
   | "working"
@@ -152,4 +157,65 @@ export async function stopAgent(cli: AgentsCli, id: string): Promise<void> {
 
 export async function removeAgent(cli: AgentsCli, id: string): Promise<void> {
   await run(cli, ["rm", id]);
+}
+
+// A user attached in another terminal is never cut off; a busy agent only
+// when the user asked for it (K).
+export function retireDecision(
+  view: AgentView,
+  attached: boolean,
+  force: boolean,
+): "stop" | "untrack" | "none" {
+  if (view === null) return "none";
+  if (attached) return "untrack";
+  if (view === "done" || force) return "stop";
+  return "untrack";
+}
+
+const UNTRACK_REASON = {
+  working: "it is working",
+  "needs-you": "it needs you",
+  done: "",
+} as const;
+
+// The row lets go of its agent: stopped and removed when nothing is lost,
+// otherwise left running untracked. The row forgets it either way.
+export async function retireAgent(
+  ctx: Ctx,
+  key: string,
+  o: { force?: boolean } = {},
+): Promise<"stopped" | "untracked" | "none"> {
+  const { statePath } = ctx.paths;
+  const e = loadState(statePath)[key];
+  if (!e || (!e.agent_session && e.agent_attach_pid === undefined))
+    return "none";
+  let result: "stopped" | "untracked" | "none" = "none";
+  if (e.agent_session) {
+    const cli: AgentsCli = { bin: claudeBin(ctx.cfg), env: runEnv(ctx) };
+    const agents = await listAgents(cli);
+    const agent =
+      agents === "unavailable"
+        ? undefined
+        : agents.find((a) => a.sessionId === e.agent_session);
+    const view = viewOf(agent);
+    const attached =
+      e.agent_attach_pid !== undefined && pidAlive(e.agent_attach_pid);
+    const decision = retireDecision(view, attached, !!o.force);
+    if (agent && decision === "stop") {
+      await stopAgent(cli, agent.id);
+      await removeAgent(cli, agent.id);
+      ctx.log(`AGENT ${key}: stopped and removed ${agent.id}`);
+      result = "stopped";
+    } else if (agent && view && decision === "untrack") {
+      const reason = attached ? "you are attached" : UNTRACK_REASON[view];
+      ctx.log(`AGENT ${key}: left ${agent.id} running untracked (${reason})`);
+      result = "untracked";
+    }
+  }
+  updateEntry(statePath, key, (cur) => {
+    if (!cur) return cur as unknown as Entry;
+    const { agent_session: _s, agent_attach_pid: _p, ...rest } = cur;
+    return rest;
+  });
+  return result;
 }

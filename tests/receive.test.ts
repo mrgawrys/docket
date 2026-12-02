@@ -847,3 +847,39 @@ test("a note applies to the run it was given for, not to every run after it", as
   );
   expect(sb.promptCapture()).not.toContain("skip the perf comments");
 });
+
+test("a receive run leaves the row's agent running when it needs you, and forgets it", async () => {
+  const sb = makeSandbox();
+  const { clone, mineJson } = prScenario(sb);
+  sb.writeState({
+    "mine:testorg/demo#7": {
+      status: "ready",
+      branch: "feature",
+      local_path: clone,
+      agent_session: "bg",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  const agents = [
+    {
+      id: "abcd1234",
+      sessionId: "bg",
+      cwd: clone,
+      name: "#7",
+      state: "blocked",
+      status: "waiting",
+    },
+  ];
+  expect(
+    sb.run(["receive", "testorg/demo#7"], {
+      GH_PR_MINE_JSON: mineJson,
+      CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+    }).code,
+  ).toBe(0);
+  expect(sb.agentCalls().map((c) => c.argv[0])).toEqual(["agents"]);
+  const e = await sb.waitEntry(
+    "mine:testorg/demo#7",
+    (x) => x.status === "ready" && x.session_id,
+  );
+  expect(e.agent_session).toBeUndefined();
+});

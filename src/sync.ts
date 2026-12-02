@@ -13,6 +13,7 @@ import {
   openTodos,
   type Todo,
 } from "./hooks";
+import { retireAgent } from "./agents";
 import { feedbackNotification, notify } from "./notify";
 import { prepareCheckout, shouldAutoRun } from "./receive";
 import {
@@ -224,6 +225,7 @@ export async function startReceive(
     return "already-running";
   }
   if (note !== undefined) patchEntry(statePath, key, { note });
+  await retireAgent(ctx, key);
   const prep = prepareCheckout(ctx, key, entry);
   if (!prep.ok) {
     await skipBlocked(ctx, key, prep.reason);
@@ -368,6 +370,7 @@ async function retire(
       done_reason: reason,
     });
   else markDone(ctx.paths.statePath, key, reason);
+  await retireAgent(ctx, key);
   const held = cleanupEntry(ctx, key, "SYNC")
     .filter((k) => k.reason === "has-commits")
     .map((k) => k.path);

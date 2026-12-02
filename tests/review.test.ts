@@ -464,3 +464,58 @@ test("runner streams progress into the run log while claude is still working", a
   expect(e.session_id).toBe("sess-1234"); // parsed from the run log's result tail
   expect(readFileSync(runLog, "utf8")).toContain('"type":"result"');
 });
+
+const agentJson = (state: string) =>
+  JSON.stringify([
+    { id: "abcd1234", sessionId: "bg", cwd: "/r", name: "#7", state },
+  ]);
+
+test("a review run starting on a row stops its done agent first", async () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  sb.writeState({
+    "testorg/demo#7": {
+      status: "ready",
+      session_id: "old",
+      agent_session: "bg",
+      local_path: sb.demoRepo,
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  const r = sb.run(["review", "testorg/demo#7"], {
+    CLAUDE_AGENTS_JSON: agentJson("done"),
+  });
+  expect(r.code).toBe(0);
+  expect(sb.agentCalls().map((c) => c.argv.join(" "))).toEqual([
+    "agents --json",
+    "stop abcd1234",
+    "rm abcd1234",
+  ]);
+  const e = await sb.waitEntry("testorg/demo#7", (x) => x.status === "ready");
+  expect(e.agent_session).toBeUndefined();
+  expect(e.session_id).toBe("sess-1234");
+});
+
+test("a review run starting on a row leaves a working agent running, untracked", async () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  sb.writeState({
+    "testorg/demo#7": {
+      status: "ready",
+      agent_session: "bg",
+      local_path: sb.demoRepo,
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  sb.run(["review", "testorg/demo#7"], {
+    CLAUDE_AGENTS_JSON: agentJson("working"),
+  });
+  expect(sb.agentCalls().map((c) => c.argv.join(" "))).toEqual([
+    "agents --json",
+  ]);
+  const e = await sb.waitEntry("testorg/demo#7", (x) => x.status === "ready");
+  expect(e.agent_session).toBeUndefined();
+  expect(readFileSync(sb.logPath, "utf8")).toContain(
+    "left abcd1234 running untracked (it is working)",
+  );
+});

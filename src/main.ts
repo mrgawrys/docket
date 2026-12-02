@@ -9,6 +9,7 @@ import { selfArgs } from "./proc";
 import { acquireLock } from "./lock";
 import { dismissKey, killEntry } from "./list";
 import { attachCommand } from "./attach";
+import { retireAgent } from "./agents";
 import { pollCycle } from "./poll";
 import {
   execReview,
@@ -416,7 +417,27 @@ const dismiss: Command = (args) =>
       console.error(`unknown key: ${key}`);
       return 1;
     }
+    await retireAgent(ctx, key);
     console.log(dismissKey(ctx, key));
+    return 0;
+  });
+
+const STOP_AGENT_MESSAGE = {
+  stopped: "agent stopped",
+  untracked: "attached in another terminal — left it running",
+  none: "no agent to stop",
+} as const;
+
+// internal: K on a row with an agent. The user asked, so a busy one stops too.
+const stopAgent: Command = (args) =>
+  withCtx(async (ctx) => {
+    const key = args[0];
+    if (!key) {
+      console.error("usage: docket stop-agent KEY");
+      return 1;
+    }
+    const r = await retireAgent(ctx, key, { force: true });
+    console.log(`${key}: ${STOP_AGENT_MESSAGE[r]}`);
     return 0;
   });
 
@@ -471,6 +492,7 @@ const commands: Record<string, Command> = {
   retry,
   exec,
   attach,
+  "stop-agent": stopAgent,
   sync,
   poll,
   dismiss,

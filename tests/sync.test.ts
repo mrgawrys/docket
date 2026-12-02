@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { PrMineInfo } from "../src/github";
 import type { Entry } from "../src/state";
 import {
@@ -514,4 +516,34 @@ test("sync: a ready mine row whose threads all get resolved lands on the standin
   e = sb.state()["mine:testorg/demo#7"];
   expect(e.status).toBe("ready");
   expect(e.threads).toEqual({ unresolved: 0, total: 4 });
+});
+
+test("sync: a merged PR stops the row's agent before its worktree is removed", () => {
+  const sb = makeSandbox();
+  sb.gitInitDemo();
+  const wt = join(sb.demoRepo, ".worktrees", "pr-7");
+  sb.writeState({
+    "testorg/demo#7": {
+      status: "ready",
+      agent_session: "bg",
+      local_path: sb.demoRepo,
+      worktrees: [wt],
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
+  const agents = [
+    { id: "abcd1234", sessionId: "bg", cwd: wt, name: "#7", state: "done" },
+  ];
+  const r = sb.run(["sync"], {
+    GH_PR_STATUS_JSON: JSON.stringify({ state: "MERGED" }),
+    CLAUDE_AGENTS_JSON: JSON.stringify(agents),
+    CLAUDE_WATCH_PATH: wt,
+  });
+  expect(r.code).toBe(0);
+  const e = sb.state()["testorg/demo#7"];
+  expect(e.status).toBe("done");
+  expect(e.agent_session).toBeUndefined();
+  const stop = sb.agentCalls().find((c) => c.argv[0] === "stop");
+  expect(stop?.watched).toBe(true);
+  expect(existsSync(wt)).toBe(false);
 });

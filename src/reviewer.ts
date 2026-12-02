@@ -23,6 +23,7 @@ import {
   type Config,
   type Paths,
 } from "./config";
+import { retireAgent } from "./agents";
 import { prepareCheckout, receivePrompt } from "./receive";
 import { denialGroups, type DenialGroup } from "./denials";
 import type { GhCtx } from "./github";
@@ -281,6 +282,7 @@ export async function startReview(
     return "already-running";
   }
 
+  await retireAgent(ctx, key);
   updateEntry(statePath, key, (e) => ({
     ...withoutRun(e),
     status: "reviewing",
@@ -303,6 +305,8 @@ function withoutRun(e: Entry | undefined): Partial<Entry> {
     error: _error,
     pid: _pid,
     session_id: _sid,
+    agent_session: _agent,
+    agent_attach_pid: _attached,
     summary: _summary,
     denials: _denials,
     note: _note,
