@@ -123,8 +123,7 @@ means you're done with this step: set neither `review_prompt` nor
 
 For a custom task, take the task text (multi-line is fine; `{number}` and
 `{repo}` are substituted at run time) and set it as `review_prompt`. Two things
-wrap every task and are not configurable: the run happens in a git worktree,
-and it ends with a json block `{headline, issues, risk}`.
+wrap every task and are not configurable: {{TASK_WRAPPER}}
 
 A custom task usually needs tools beyond docket's read-only baseline, and the
 headless review cannot ask for permission — anything unlisted is denied

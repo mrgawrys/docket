@@ -287,6 +287,9 @@ test("the wizard prompt carries the real config path and no sandbox rules", () =
   expect(prompt).toContain("docket doctor");
   expect(prompt).not.toContain("{{");
   expect(prompt.toLowerCase()).not.toContain("sandbox");
+  // a custom task is told the run reports by command, not by a json block
+  expect(prompt).toContain("`docket report`");
+  expect(prompt).not.toContain("json block `{headline");
   // the behaviors the prototype validated
   expect(prompt).toContain("gh auth token -u");
   expect(prompt).toContain("gh auth switch");

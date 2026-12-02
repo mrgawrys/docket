@@ -4,7 +4,7 @@
 // src/wizard/reviewtask.ts.
 
 import { ALLOWED_TOOLS } from "./config";
-import { TRAILING_BLOCK } from "./summary";
+import { TASK_WRAPPER, TRAILING_BLOCK } from "./summary";
 
 // What the step hands back — "default" is an answer, not an omission: it is
 // how `docket prompt` clears a custom task, which a mergeable fragment could
@@ -14,12 +14,24 @@ export type StepResult =
   | { task: "custom"; review_prompt: string; extra_allowed_tools?: string[] }
   | "aborted";
 
+const commentLines = (text: string, width = 76): string =>
+  text
+    .split(" ")
+    .reduce<string[]>((lines, word) => {
+      const last = lines.at(-1);
+      if (last !== undefined && `${last} ${word}`.length <= width)
+        lines[lines.length - 1] = `${last} ${word}`;
+      else lines.push(word);
+      return lines;
+    }, [])
+    .map((line) => `# ${line}`)
+    .join("\n");
+
 export function editorTemplate(current: string): string {
   return `# The review task docket hands to claude for each PR.
 # {number} and {repo} are substituted. Lines starting with # are ignored.
 #
-# Two things wrap this and are not configurable: the run happens in a git
-# worktree, and it ends with a json block {headline, issues, risk}.
+${commentLines(`Two things wrap this and are not configurable: ${TASK_WRAPPER}`)}
 
 ${current}
 `;

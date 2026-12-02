@@ -13,6 +13,12 @@ export const summaryInstruction = (self: string, key: string): string =>
   `task, and --risk if you did not assess risk. Run it once, and do not ` +
   `repeat the summary in your message.`;
 
+// How setup texts describe that wrapper to someone writing a custom task.
+export const TASK_WRAPPER =
+  "the run happens in a git worktree, and it ends by calling `docket report` " +
+  "with a headline, an issue count and a risk level, so the task needs no " +
+  "closing summary of its own.";
+
 // A receive run's counterpart: it is not looking for issues or weighing risk,
 // it is working through asks — so it reports how many it took and how many it
 // left, each with a reason the author can read in the session.

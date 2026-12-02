@@ -19,7 +19,8 @@ test("the editor seed carries the # header, a blank line, then the task", () => 
   );
   expect(seed).toContain("{number} and {repo} are substituted");
   expect(seed).toContain("worktree");
-  expect(seed).toContain("{headline, issues, risk}");
+  expect(seed).toContain("`docket report`");
+  expect(seed).not.toContain("json block");
   expect(seed).toContain("\n\nDo the thing.");
   // stripping the seed gives back exactly the task it was seeded with
   expect(stripEditorComments(seed)).toBe("Do the thing.");

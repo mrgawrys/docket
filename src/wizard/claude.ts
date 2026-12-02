@@ -12,6 +12,7 @@ import {
   paths as resolvePaths,
 } from "../config";
 import { selfCommand } from "../proc";
+import { TASK_WRAPPER } from "../summary";
 import { type WizardOutcome, cleanEnv } from "./flow";
 import { hooksDir } from "../hooks";
 import { hookContract } from "../hookscmd";
@@ -31,7 +32,8 @@ export function claudeWizardPrompt(p: Paths, doctorCmd: string): string {
     .replaceAll("{{CONFIG_DIR}}", p.configDir)
     .replaceAll("{{HOOKS_DIR}}", hooksDir(p))
     .replaceAll("{{HOOK_CONTRACT}}", hookContract(hooksDir(p), cli))
-    .replaceAll("{{DOCTOR_CMD}}", doctorCmd);
+    .replaceAll("{{DOCTOR_CMD}}", doctorCmd)
+    .replaceAll("{{TASK_WRAPPER}}", TASK_WRAPPER);
 }
 
 export interface ClaudeWizardOptions {
