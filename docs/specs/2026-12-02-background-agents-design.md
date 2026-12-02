@@ -10,9 +10,8 @@
 Opening a work session from docket today suspends the TUI and runs
 `claude --resume <sid>` in the terminal; quitting Claude ends the agent. The
 user wants to open a session, leave it with **Ctrl+C**, and have the agent keep
-working while the queue shows what it is doing. When new feedback or commits
-arrive for a row whose agent is still alive, docket sends them to that agent
-instead of starting a fresh run.
+working while the queue shows what it is doing. Talking to an agent is always
+the user opening it — docket never sends an agent messages on its own.
 
 ## Facts this design stands on
 
@@ -23,8 +22,7 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
   `claude agents --json --all` lists them (`id`, `sessionId`, `cwd`, `name`,
   `state`); `claude stop` and `claude rm` both **keep the conversation**.
 - `--bg --resume <sid>` on a session that is not running continues it under the
-  same id. On one that is running it starts a copy. A stopped session resumed
-  with a prompt answers it with its full prior context.
+  same id. On one that is running it starts a copy.
 - States found in the binary: `starting working idle blocked waiting done
   stopped failed error exited`. Observed: `working`, `done`. `done` means the
   turn finished and the session waits for its next message — it is still alive.
@@ -35,8 +33,9 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
   tmux and by the user in zellij + fish.
 - Claude enables the kitty keyboard protocol (`ESC[>5u`). In zellij Ctrl+C
   arrives as `ESC[99;5u`; in tmux as `0x03`. Both must match.
-- Claude, killed, never undoes its terminal modes. After a plain-letter round
-  trip in fish the user's terminal was clean with the reset below.
+- Claude, killed, never undoes its terminal modes; docket must reset them.
+- `claude rm` on sessions whose cwd was the user's own repo checkout left the
+  checkout intact.
 
 ## Decisions
 
@@ -50,29 +49,32 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
 - **The catcher is a hidden subcommand, `docket attach <key>`,** launched
   through the existing suspend hand-off like `hooks edit` is. The PTY lives in
   its own process, so a fault there cannot freeze or crash the queue, and the
-  hand-off path that already survived the SIGTTIN freezes stays untouched. It
-  is not listed in help.
-- **The status column shows the agent.** `agent working` / `agent needs you` /
-  `agent done` replace the status word while the row has a live agent; the row
-  falls back to its own status once the agent is gone. No notifications.
-- **Cleanup: the row's lifetime, plus `K`.** Dismissing a row, or the PR
-  merging or closing, stops and removes its agent. `K` on a row with a live
-  agent stops and removes it, and the row returns to its own status. Quitting
-  docket leaves agents running.
-- **A live agent is the row's next run.** When docket would start a run on a
-  row with a live agent — new feedback on a mine row, new commits on a review
-  row — it holds while the agent is working or needs you, and once the agent
-  is done it resumes that session with the run's prompt. No live agent: a
-  headless run, as today.
-- **Explicit run verbs mean a fresh run.** `r`, `R` and `docket review`/
-  `docket receive` on a row with a live agent stop and remove it first (the
-  conversation is kept), then run as today.
+  hand-off path that already survived the SIGTTIN freezes stays untouched. Not
+  listed in help.
+- **The status column shows the agent.** `agent working` and `agent needs you`
+  replace the status word. A `done` agent is a `◦` after the row's own status
+  (`fixes ready ◦`): there is a live conversation, Enter continues it, `K`
+  clears it. No notifications.
+- **Cleanup: the row's lifetime, plus `K`.** Dismissing a row, the PR merging
+  or closing, or a finished row's last to-do being ticked stops and removes its
+  agent. `K` on a row with a live agent stops and removes it. Quitting docket
+  leaves agents running.
+- **docket never messages an agent.** New feedback on a mine row starts a
+  headless receive run exactly as today.
+- **A run starting on a row retires its agent from the row.** Any run start —
+  the automatic receive trigger, `r`, `R`, `docket review`, `docket receive` —
+  clears the row's agent. If that agent is `done` and nobody is attached, it is
+  stopped and removed. If it is working, needs you, or the user is attached, it
+  is left running and untracked (logged; still visible in Claude's own agent
+  view) — no work is cut off. After the run, Enter opens the run's session.
 - **Account and binary.** Every new `claude` call (`--bg`, `attach`, `agents`,
-  `stop`, `rm`) goes through `claudeBin(cfg)` with `claudeEnv(cfg)`, the same
-  pinning reviews use.
-- **No `--bg`, no change.** If `claude agents --json` fails, Enter behaves as
-  today (foreground resume, Ctrl+C interrupts) and auto-runs start headless as
-  today. doctor warns; it does not fail.
+  `stop`, `rm`) goes through `claudeBin(cfg)` with the env headless runs use:
+  `ctx.gh.env` (the pinned `GH_TOKEN`), `claudeEnv(cfg)` (`CLAUDE_CONFIG_DIR`),
+  and `DOCKET_CONFIG_DIR` / `DOCKET_STATE_DIR` — so an agent's `docket report`
+  or `gh` lands where a headless run's would.
+- **No background sessions, no change.** If `claude agents --json` exits
+  non-zero or prints unparseable JSON, Enter behaves as today (foreground
+  resume, Ctrl+C interrupts). doctor warns; it does not fail.
 - **Only docket's agents.** Background sessions docket did not start are never
   shown or touched.
 
@@ -80,30 +82,30 @@ Established by spikes on 2026-12-02 (Claude Code 2.1.334, Bun 1.4.2):
 
 ```
 TUI ─enter─► suspend hand-off (unchanged) ─► docket attach <key>
-                                               ├─ agent for this row running?  no → claude --bg --resume <sid>
-                                               │                                      (or --bg --session-id <new uuid> [prompt])
+                                               ├─ resolve: live agent? attach it
+                                               │           else --bg --resume <session_id or agent_session>
+                                               │           else --bg --session-id <new uuid> [prompt]
+                                               ├─ record agent_session + attach pid on the row
                                                ├─ PTY around `claude attach <id>`
-                                               └─ Ctrl+C → SIGTERM attach, reset terminal, exit 0
+                                               └─ Ctrl+C → SIGTERM attach, reset terminal, clear attach pid, exit 0
     ◄── TUI remounts; row shows "agent working"
 
-TUI, every ~3s while any row has an agent ─► claude agents --json ─► state per row ─► status word
-
-poller, new feedback / commits on a row
-   ├─ no live agent ────────────► headless run (today)
-   ├─ agent working / needs you ─► hold: mark the row, skip; next cycle checks again
-   └─ agent done ───────────────► claude stop <id>; claude --bg --resume <sid> -- <run prompt>
+TUI ─► claude agents --json ─► state per row ─► label / ◦ marker
+       every 3s while any row's agent is working or needs you;
+       otherwise on mount and after each hand-off; never when no row has an agent
 ```
 
 ### Units
 
 | Unit | Does | Depends on |
 |---|---|---|
-| **Agents client** (new module) | List docket's agents (`claude agents --json --all`), start (`--bg --resume` / `--bg --session-id`), stop, remove, send (stop + resume with prompt). Reports `unavailable` when the list call fails. | `claudeBin`, `claudeEnv` |
-| **State mapping** (pure) | Claude state → row label: `starting`/`working` → `agent working`; `blocked`/`waiting` → `agent needs you`; `idle`/`done` → `agent done`; anything else or absent → no live agent. | — |
-| **Routing** (pure) | `(entry, agent state, trigger) → run | hold | message | fresh` — the decision table above, including "explicit verb → fresh". | State mapping |
-| **Ctrl+C detector** (pure) | `isCtrlC(bytes)`: `0x03` or `ESC[99;5u` (with optional `:event` suffix). | — |
-| **`docket attach <key>`** | Resolves the row's agent (starting one if needed and recording its session id), runs the PTY wrapper, resets the terminal on exit. | Agents client, Ctrl+C detector |
-| **Row fields** | `agent_session` — the session id docket put in the background; `agent_held` — a run waiting for the agent to finish (`review` or `receive`). | state.ts |
+| **Agents client** (new module) | List (`claude agents --json --all`), start (`--bg --resume` / `--bg --session-id`), stop, remove. Reports `unavailable` on a non-zero exit or unparseable JSON. One env builder shared with headless runs. | `claudeBin`, `claudeEnv`, `ctx.gh.env` |
+| **State mapping** (pure) | Claude state → row display: `starting`/`working` → `agent working`; `blocked`/`waiting` → `agent needs you`; `idle`/`done` → `◦`; anything else or absent → no live agent. | — |
+| **Session choice** (pure) | Which conversation Enter opens: live agent > `session_id` > `agent_session` > a new one. Which cwd it runs in (unchanged from today's three builders). | State mapping |
+| **Retire rule** (pure) | Given a row's agent state and attach pid: `stop` or `untrack`. Used by run start, dismiss, retire, `K`, last to-do. | State mapping |
+| **Ctrl+C detector** (pure) | `isCtrlC(bytes)`: `0x03` or `ESC[99;5u` (optional `:event` suffix), anywhere in the chunk. | — |
+| **`docket attach <key>`** | Resolves and starts the session, records it, runs the PTY wrapper, resets the terminal. Prints its own banner (the suspend loop's banner prints before attach could choose the foreground fallback). | Agents client, Session choice, Ctrl+C detector |
+| **Row fields** | `agent_session` — the session id docket put in the background; `agent_attach_pid` — the live `docket attach`, liveness checked as `isLiveReview` checks `pid`. Both cleared by every run start (`withoutRun`) and every retire. | state.ts |
 
 ### Session ids per entry point
 
@@ -112,30 +114,7 @@ poller, new feedback / commits on a row
   `agents[].sessionId`.
 - **Fresh chat (mine row, no session):** docket generates a uuid and starts
   `claude --bg --session-id <uuid>` in the checkout.
-- **Follow-ups (finished row):** same, with the follow-ups prompt.
-
-Enter on a row whose `agent_session` is set but whose agent is gone resumes
-that session in the background and attaches.
-
-### Delivering a held run
-
-The message is the prompt the run would have used:
-
-- **Mine row:** `receivePrompt(...)` with the new feedback — the same text a
-  headless receive run gets, including the `docket report` instruction.
-- **Review row:** a follow-up prompt naming the old and new head shas, asking
-  the agent to move its worktree to the new head, re-check its findings and
-  report with `docket report`. docket skips its own worktree replacement for
-  this run.
-
-It runs with the session's own permissions, not docket's allowlist. Anything
-needing approval surfaces as `agent needs you`.
-
-### Ordering with cleanup
-
-Retiring a row (merge, close, dismiss) stops and removes its agent **before**
-`cleanupEntry` removes the worktree the agent runs in. A finished row's
-follow-ups agent lives until that row is dismissed or done.
+- **Follow-ups (finished row):** same, in the clone, with the follow-ups prompt.
 
 ### The PTY wrapper
 
@@ -147,45 +126,62 @@ From the spike, cleaned up:
 - On exit write `ESC[<u ESC[>4;0m ESC[?2004l ESC[?1000l ESC[?1006l ESC[?1049l
   ESC[?25h ESC[0m` — Claude never gets to undo kitty keys, modifyOtherKeys,
   bracketed paste, mouse reporting or the alternate screen.
-- The hand-off banner says: `Ctrl+C leaves — the agent keeps working · Esc interrupts it`.
+- Banner: `Ctrl+C leaves — the agent keeps working · Esc interrupts it`.
+
+### Where the retire rule runs
+
+- **Run start:** `startReview` and `startReceive` (the latter is shared by the
+  automatic trigger, `R` and `docket receive`).
+- **Retire:** before `cleanupEntry` removes the worktree the agent runs in.
+- **Dismiss**, **`K`** and **ticking a finished row's last to-do** (`tickTodo`).
+  `K` and dismiss spawn `claude`, so they run through the child-job path
+  (`verbJob`), not synchronously in the Ink process as `kill` does today.
 
 ## Error handling
 
-- **`claude agents` fails or `--bg` is missing:** agents client reports
-  unavailable; every path falls back to today's behaviour; doctor warns with
-  the Claude Code version.
+- **Agents unavailable:** every path falls back to today's behaviour; doctor
+  warns with the Claude Code version.
 - **`--bg --resume` starts a copy** (the session was running after all): use the
-  id it prints and record it; log the surprise.
+  id it prints, record it, log it.
 - **The checkout or worktree is gone:** the existing "checkout is gone" /
   "worktree is gone" footer errors, before any `claude` call.
-- **Attach exits on its own** (session ended, `/exit`): return to the queue; the
-  next status refresh shows the row's own status.
-- **A held run whose agent disappears** (crash, `claude stop` by hand): the next
-  poll cycle sees no live agent and starts the headless run.
+- **Attach exits on its own** (session ended, `/exit`): back to the queue; the
+  next refresh shows the row's own status.
+- **`docket attach` dies without clearing its pid:** the liveness check treats
+  a dead pid as not attached.
 
 ## Testing
 
 Mocked as the suite already is — no network, no tokens, `claude` through
 `CLAUDE_BIN`.
 
-- **Pure units, normal tests:** Ctrl+C detector (both encodings, embedded in a
-  larger chunk, near-misses), state mapping (every known state and an unknown
-  one), routing table (every row), parsing of `claude agents --json`.
-- **Agents client:** against a fake `claude` that records argv — start, stop,
-  remove, send, and the unavailable fallback; every call carries
-  `CLAUDE_CONFIG_DIR` from config.
-- **Poller:** a held run is not started while the agent works, is delivered as
-  stop + resume once it is done, and becomes a headless run if the agent is
-  gone. Retire stops the agent before worktree cleanup.
-- **doctor:** warns without `--bg`, passes with it.
-- **Not tested:** the PTY wrapper and the status column. Checked by hand with
-  `bun run demo` in zellij (Ctrl+C mid-turn, resize, re-attach, terminal clean
-  afterwards at the fish prompt).
+- **Pure units:** Ctrl+C detector (both encodings, embedded in a larger chunk,
+  near-misses), state mapping (every known state, an unknown one), session
+  choice (each precedence step), retire rule (each state × attached), parsing
+  `claude agents --json`.
+- **Agents client and `docket attach`'s resolve step:** against a fake `claude`
+  that records argv — which session, which cwd, what gets recorded; the
+  unavailable fallback; every call carries the shared env.
+- **Retire wiring:** a run start clears `agent_session` and stops a done agent
+  but leaves a working one; retire stops the agent before worktree cleanup;
+  the last to-do stops the follow-ups agent.
+- **doctor:** a third, non-counting `warn` outcome; warns without background
+  sessions, passes with them.
+- **Not tested:** the PTY loop and the status column.
+
+### Demo and frames
+
+The sandbox's fake `claude` (dev/sandbox.ts) gains `agents --json` (canned
+states per scenario), `--bg`, `stop` and `rm`, all answered above the line that
+counts a call as a review run. A new demo scenario seeds rows in each agent
+state, so `bun run frames` shows the labels and the `◦`. PTY QA uses real
+`claude` with pinned `DOCKET_*` scratch dirs, in zellij: Ctrl+C mid-turn,
+resize, re-attach, a clean fish prompt afterwards.
 
 ## Docs and release
 
 - README: Requirements gains the Claude Code version with background sessions;
-  the keys section says Ctrl+C leaves an agent running.
+  the keys section says Ctrl+C leaves an agent running and `K` clears it.
 - doctor: the new warning check, with tests.
 - A minor release — a user meets new row states and changed Enter behaviour.
 
@@ -193,13 +189,19 @@ Mocked as the suite already is — no network, no tokens, `claude` through
 
 - Whether `claude --bg --session-id <uuid>` with no prompt starts an idle
   session (the fresh-chat path). If not, start it with a short opening prompt.
-- That `blocked`/`waiting` really mean "needs you" — trigger a permission
-  prompt in a background session and read its state.
-- That `claude rm` never touches a directory it did not create — docket's
-  sessions run in docket's worktrees, not ones `claude -w` made.
+- That `blocked`/`waiting` mean "needs you" — trigger a permission prompt in a
+  background session and read its state.
+- That `claude rm` leaves a git worktree cwd alone, as it left a plain checkout.
+- That `claude stop` returns only once the session has stopped.
 
 ## Deferred
 
+- **Messaging a live agent** when new feedback arrives. Needs: a held-run pass
+  (the sync cursor moves before the trigger), a row-state lifecycle for
+  delivered runs, a prompt variant, the attached-user check, and a spike on
+  whether a session started from the launchd poll job survives it.
+- **A receive run in the same checkout as a working agent.** Left untracked and
+  running by the retire rule; same exposure as a foreground session today.
 - **Leave with ←.** ← at an empty prompt opens Claude's agent view and moves the
   cursor mid-message, so docket could only take it in some states.
 - Notifications when an agent finishes or needs you.
