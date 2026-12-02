@@ -32,9 +32,6 @@ export function visitEntry(ctx: Ctx, key: string, entry: Entry): Visited {
     branch,
     // checkout_fallback stays untouched: it is the run policy's word for its
     // own copy, a visit never makes one, and the next run rewrites it anyway.
-    ...(made?.base !== undefined
-      ? { fallback_bases: { ...entry.fallback_bases, [r.path]: made.base } }
-      : {}),
     ...(made?.ownsBranch ? { branch_owned: true } : {}),
     ...(made && !(entry.worktrees ?? []).includes(r.path)
       ? { worktrees: [...(entry.worktrees ?? []), r.path] }

@@ -106,11 +106,16 @@ test("inspectWorktree: changes under ignored paths don't count, anything else do
   writeFileSync(join(r.wt, "pnpm-lock.yaml"), "rewritten\n");
   mkdirSync(join(r.wt, "docs", "plans"), { recursive: true });
   writeFileSync(join(r.wt, "docs", "plans", "p.md"), "plan\n");
-  expect(inspectWorktree(r.wt, IGNORE)).toEqual({ changes: [], unlanded: 0 });
+  expect(inspectWorktree(r.wt, IGNORE)).toEqual({
+    changes: [],
+    noise: true,
+    unlanded: 0,
+  });
 
   writeFileSync(join(r.wt, "scratch.md"), "mine\n");
   expect(inspectWorktree(r.wt, IGNORE)).toEqual({
     changes: ["?? scratch.md"],
+    noise: true,
     unlanded: 0,
   });
   expect(inspectWorktree(r.wt, [])).toHaveProperty("changes", [
@@ -126,12 +131,16 @@ test("inspectWorktree: commits on a remote ref or in a landed sha have landed; l
   git(r.wt, "add", "a.txt");
   git(r.wt, "commit", "-qm", "pushed");
   git(r.wt, "push", "-q");
-  expect(inspectWorktree(r.wt, IGNORE)).toEqual({ changes: [], unlanded: 0 });
+  expect(inspectWorktree(r.wt, IGNORE)).toEqual({
+    changes: [],
+    noise: false,
+    unlanded: 0,
+  });
 
   writeFileSync(join(r.wt, "b.txt"), "b\n");
   git(r.wt, "add", "b.txt");
   git(r.wt, "commit", "-qm", "local");
-  expect(inspectWorktree(r.wt, IGNORE)).toEqual({ changes: [], unlanded: 1 });
+  expect(inspectWorktree(r.wt, IGNORE)).toHaveProperty("unlanded", 1);
 
   // squash-merged and the branch deleted: only the PR head says it landed
   const head = git(r.wt, "rev-parse", "HEAD");
@@ -159,6 +168,5 @@ test("landedShas: a head missing locally is fetched from the pull ref, else left
   const missing = landedShas(r.clone, sha, "8");
   expect(missing.shas).toEqual([]);
   expect(missing.error).toContain("could not fetch the PR head");
-  expect(landedShas(r.clone, sha, "7")).toEqual({ shas: [sha] });
   expect(landedShas(r.clone, sha, "7")).toEqual({ shas: [sha] });
 });

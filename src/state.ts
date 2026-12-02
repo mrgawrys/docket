@@ -58,13 +58,8 @@ export interface Entry {
   // Set when checkout_path is docket's own detached copy rather than the
   // user's checkout, with why the user's was passed over.
   checkout_fallback?: { reason: string };
-  // Set when checkout_path is used in place while it holds changes under
-  // ignore_dirty_paths — someone else's, which the run must not commit.
+  // Used in place over the author's changes under ignore_dirty_paths.
   checkout_noise?: boolean;
-  // The head each copy docket made was handed, by path — a detached fallback,
-  // a tracking worktree, one a visit created. No longer what decides whether
-  // cleanup keeps a copy — inspectWorktree does.
-  fallback_bases?: Record<string, string>;
   // docket created the branch itself (`worktree add -b`), so the ref is
   // docket's to delete at cleanup. Written once; never derived from where a
   // later run happened to land.

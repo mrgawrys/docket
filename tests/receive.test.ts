@@ -338,7 +338,6 @@ test("the entry records the fallback it ran in, and drops it once the checkout i
   expect(e.checkout_fallback).toEqual({
     reason: `checkout dirty: ${realpathSync(clone)}`,
   });
-  expect(e.fallback_bases).toEqual({ [e.checkout_path]: headSha });
 
   // the author commits their work: their checkout is usable again, and the
   // entry must stop pointing the reader at a copy the run no longer used
@@ -786,7 +785,6 @@ test("a checkout git can no longer read is kept, and the to-do names the error",
       checkout_path: stale,
       worktrees: [stale],
       checkout_fallback: { reason: "checkout dirty: x" },
-      fallback_bases: { [stale]: "0".repeat(40) },
       updated_at: "2026-01-01T00:00:00Z",
     },
   });

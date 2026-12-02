@@ -50,7 +50,7 @@ function expectFallback(
   if (!r.ok) throw new Error(r.reason);
   expect(r.path).toBe(realpathSync(join(s.checkoutsDir, "feature")));
   expect(r.owned).toBe(true);
-  expect(r.fallback).toEqual({ base: s.headSha, reason });
+  expect(r.fallback).toEqual({ reason });
   expect(git(r.path, "rev-parse", "HEAD")).toBe(s.headSha);
   expect(git(r.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
 }
@@ -173,9 +173,7 @@ test("a fallback the run committed in comes back at its own HEAD, not reset", ()
   if (!again.ok) throw new Error(again.reason);
   expect(again.path).toBe(first.path);
   expect(git(again.path, "rev-parse", "HEAD")).toBe(agentSha);
-  // base stays the PR head, so a caller can still see the copy is ahead of it
   expect(again.fallback).toEqual({
-    base: s.headSha,
     reason: `checkout dirty: ${realpathSync(s.clone)}`,
   });
 });
@@ -204,7 +202,6 @@ test("a clean fallback behind the PR head is reset to it", () => {
   if (!again.ok) throw new Error(again.reason);
   expect(again.path).toBe(first.path);
   expect(git(again.path, "rev-parse", "HEAD")).toBe(newHead);
-  expect(again.fallback?.base).toBe(newHead);
 });
 
 test("a leftover fallback is reused once the branch has vanished from the clone", () => {
@@ -226,9 +223,6 @@ test("branch absent everywhere: created under checkoutsDir, tracking, owned", ()
   expect(realpathSync(r.path).startsWith(realpathSync(s.tmp))).toBe(true);
   expect(r.path).toBe(join(s.checkoutsDir, "feature"));
   expect(r.ownsBranch).toBe(true);
-  // the head it was created at, which is what keeps cleanup from deleting
-  // this worktree once someone has committed in it
-  expect(r.created).toBe(s.headSha);
   expect(git(r.path, "rev-parse", "HEAD")).toBe(s.headSha);
   expect(git(r.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
   // tracks the remote branch
@@ -414,7 +408,7 @@ test("visit: a branch checked out nowhere gets a worktree on that branch", () =>
   // the user's branch, not a detached copy of what GitHub has
   expect(git(r.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
   // docket did not create the ref, so cleanup must never delete it
-  expect(r.created).toEqual({ base: s.headSha, ownsBranch: false });
+  expect(r.created).toEqual({ ownsBranch: false });
 });
 
 test("visit: a branch only on the remote gets a tracking worktree docket owns", () => {
@@ -423,7 +417,7 @@ test("visit: a branch only on the remote gets a tracking worktree docket owns", 
   if (!r.ok) throw new Error(r.reason);
   expect(r.path).toBe(realpathSync(join(s.checkoutsDir, "feature")));
   expect(git(r.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
-  expect(r.created).toEqual({ base: s.headSha, ownsBranch: true });
+  expect(r.created).toEqual({ ownsBranch: true });
 });
 
 test("visit: a detached copy an earlier run left is reused", () => {

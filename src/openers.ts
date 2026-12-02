@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { Config, Opener, Openers } from "./config";
 import { entryKind, splitKey, type Entry } from "./state";
+import { git } from "./worktree";
 
 // First entry whose binary is on PATH wins. `git diff` is the floor of the diff
 // chain: git is already required, so the chain can never come up empty.
@@ -123,11 +124,8 @@ export function buildOpener(
 export type GitRunner = (args: string[], cwd: string) => string | null;
 
 export const runGit: GitRunner = (args, cwd) => {
-  const p = Bun.spawnSync(["git", "-C", cwd, ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return p.exitCode === 0 ? p.stdout.toString().trim() : null;
+  const r = git(cwd, args);
+  return r.ok ? r.out : null;
 };
 
 // A URL verb hands nothing to the terminal, so it must not suspend the queue

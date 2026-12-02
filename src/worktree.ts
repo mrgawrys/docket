@@ -1,3 +1,6 @@
+import { existsSync, realpathSync } from "node:fs";
+import { entryKind, type Entry } from "./state";
+
 // Worktree bookkeeping for reviews. The review agent creates the worktree
 // wherever its own conventions dictate (we no longer dictate a path), so we
 // identify the one it made by diffing `git worktree list` around the run and
@@ -52,21 +55,80 @@ export function pickReviewWorktrees(
   return picked.map((w) => w.path);
 }
 
-const git = (cwd: string, args: string[]) => {
+export interface GitResult {
+  ok: boolean;
+  // trimEnd, not trim: a porcelain status line starts with a significant space
+  out: string;
+  err: string;
+}
+
+export function git(
+  cwd: string,
+  args: string[],
+  opts: { timeout?: number } = {},
+): GitResult {
   const p = Bun.spawnSync(["git", "-C", cwd, ...args], {
     stdout: "pipe",
     stderr: "pipe",
+    timeout: opts.timeout,
   });
   return {
     ok: p.exitCode === 0,
     out: p.stdout.toString().trimEnd(),
-    err: p.stderr.toString().trim(),
+    err: p.exitedDueToTimeout
+      ? `git ${args[0]} timed out`
+      : p.stderr.toString().trim(),
   };
+}
+
+const lastLine = (s: string): string => s.split("\n").at(-1) ?? "";
+
+// tmpdirs and home directories are routinely symlinked (macOS /tmp) while git
+// reports real paths — compare like with like.
+export const real = (p: string): string =>
+  existsSync(p) ? realpathSync(p) : p;
+
+export const hasCommit = (cwd: string, sha: string): boolean =>
+  git(cwd, ["cat-file", "-e", `${sha}^{commit}`]).ok;
+
+export const listWorktrees = (clone: string): WorktreeInfo[] => {
+  const r = git(clone, ["worktree", "list", "--porcelain"]);
+  return r.ok ? parseWorktrees(r.out) : [];
 };
 
-export type WorktreeVerdict = {
+const lines = (out: string): string[] => (out ? out.split("\n") : []);
+
+export type WorktreeChanges = {
   // porcelain lines outside the ignored paths
   changes: string[];
+  // whether anything under the ignored paths changed too
+  noise: boolean;
+};
+
+export function worktreeChanges(
+  path: string,
+  ignore: string[],
+): WorktreeChanges | { error: string } {
+  const all = git(path, ["status", "--porcelain"]);
+  if (!all.ok) return { error: all.err || "git status failed" };
+  if (!all.out || !ignore.length)
+    return { changes: lines(all.out), noise: false };
+  const counted = git(path, [
+    "status",
+    "--porcelain",
+    "--",
+    ".",
+    ...ignore.map((p) => `:(exclude,glob)${p}`),
+  ]);
+  if (!counted.ok) return { error: counted.err || "git status failed" };
+  const changes = lines(counted.out);
+  return {
+    changes,
+    noise: lines(all.out).some((l) => !changes.includes(l)),
+  };
+}
+
+export type WorktreeVerdict = WorktreeChanges & {
   // commits on HEAD that no remote ref and no landed sha contains
   unlanded: number;
 };
@@ -78,14 +140,8 @@ export function inspectWorktree(
   ignore: string[],
   landed: string[] = [],
 ): WorktreeVerdict | { error: string } {
-  const status = git(path, [
-    "status",
-    "--porcelain",
-    "--",
-    ".",
-    ...ignore.map((p) => `:(exclude,glob)${p}`),
-  ]);
-  if (!status.ok) return { error: status.err || "git status failed" };
+  const c = worktreeChanges(path, ignore);
+  if ("error" in c) return c;
   const count = git(path, [
     "rev-list",
     "--count",
@@ -95,11 +151,10 @@ export function inspectWorktree(
     ...landed,
   ]);
   if (!count.ok) return { error: count.err || "git rev-list failed" };
-  return {
-    changes: status.out ? status.out.split("\n") : [],
-    unlanded: Number(count.out),
-  };
+  return { ...c, unlanded: Number(count.out) };
 }
+
+const FETCH_TIMEOUT_MS = 30_000;
 
 // The PR's head sha as a landed commit, fetched from GitHub's pull ref when
 // the clone lacks it. Squash merges delete the branch, so without it pushed
@@ -109,12 +164,60 @@ export function landedShas(
   sha: string,
   number: string,
 ): { shas: string[]; error?: string } {
-  const has = () => git(clone, ["cat-file", "-e", `${sha}^{commit}`]).ok;
-  if (has()) return { shas: [sha] };
-  const f = git(clone, ["fetch", "origin", `refs/pull/${number}/head`]);
-  if (has()) return { shas: [sha] };
+  if (hasCommit(clone, sha)) return { shas: [sha] };
+  const f = git(clone, ["fetch", "origin", `refs/pull/${number}/head`], {
+    timeout: FETCH_TIMEOUT_MS,
+  });
+  if (hasCommit(clone, sha)) return { shas: [sha] };
   return {
     shas: [],
-    error: `could not fetch the PR head: ${f.err.split("\n").at(-1) || "not on GitHub's pull ref"}`,
+    error: `could not fetch the PR head: ${lastLine(f.err) || "not on GitHub's pull ref"}`,
   };
+}
+
+// Remove a worktree, then the branch it carried when one is given. Returns
+// why the worktree is still standing, or null.
+export function retireWorktree(
+  clone: string,
+  path: string,
+  branch?: string,
+): string | null {
+  if (existsSync(path)) {
+    const r = git(clone, ["worktree", "remove", "--force", path]);
+    if (!r.ok) return lastLine(r.err) || "git worktree remove failed";
+  }
+  // before branch -D: git refuses a branch a stale worktree record still holds
+  git(clone, ["worktree", "prune"]);
+  if (branch) git(clone, ["branch", "-D", branch]);
+  return null;
+}
+
+// docket created this branch (`worktree add -b`), so it is docket's to delete.
+// Entries from before branch_owned was recorded: an owned checkout that is
+// not a fallback created its branch.
+export function ownedBranch(entry: Entry): string | undefined {
+  const owns =
+    entry.branch_owned ??
+    (!!entry.checkout_path &&
+      (entry.worktrees ?? []).includes(entry.checkout_path) &&
+      !entry.checkout_fallback);
+  return owns ? entry.branch : undefined;
+}
+
+// The branch retiring a mine entry's worktree at path takes with it: the one
+// docket created, or whatever the user's own worktree (never in worktrees[])
+// had checked out.
+export function retiredBranch(
+  key: string,
+  entry: Entry,
+  path: string,
+  list: WorktreeInfo[],
+): string | undefined {
+  if (entryKind(key) !== "mine") return undefined;
+  const carried = list
+    .find((w) => real(w.path) === real(path))
+    ?.branch?.replace(/^refs\/heads\//, "");
+  if (!carried) return undefined;
+  const users = !(entry.worktrees ?? []).includes(path);
+  return users || carried === ownedBranch(entry) ? carried : undefined;
 }

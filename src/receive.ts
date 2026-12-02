@@ -138,20 +138,14 @@ export function prepareCheckout(
     ignoreDirtyPaths(ctx.cfg),
   );
   if (!r.ok) return r;
-  // Fallback or tracking worktree alike, a copy docket made records the head
-  // it was handed.
-  const base = r.fallback?.base ?? r.created;
   patchEntry(ctx.paths.statePath, key, {
     checkout_path: r.path,
     local_path: clone,
     branch,
     // written every time, undefined included: a checkout that resolves in
     // place again must stop claiming its commits live somewhere else
-    checkout_fallback: r.fallback && { reason: r.fallback.reason },
+    checkout_fallback: r.fallback,
     checkout_noise: r.noise,
-    ...(base !== undefined
-      ? { fallback_bases: { ...entry.fallback_bases, [r.path]: base } }
-      : {}),
     ...(r.ownsBranch ? { branch_owned: true } : {}),
     // worktrees[] means "paths docket may delete" — only a docket-created
     // checkout ever goes in.

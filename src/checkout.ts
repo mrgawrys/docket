@@ -1,8 +1,7 @@
 // The working copy for a PR branch, under one of two policies.
 //
 // resolveCheckout is the *run* policy: an agent is about to edit here, so the
-// tree must be clean — changes under the ignored paths aside — and at the PR
-// head. The user's clone or worktree is used
+// tree must be clean and at the PR head. The user's clone or worktree is used
 // when it qualifies; one that does not — dirty, diverged, or checked out
 // nowhere — gets a detached copy of docket's own at the PR head.
 //
@@ -11,10 +10,17 @@
 // checkout, and creates one only when nothing local holds the branch — which
 // is also why it needs no PR head sha, and so no network.
 
-import { existsSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Paths } from "./config";
-import { inspectWorktree, parseWorktrees, type WorktreeInfo } from "./worktree";
+import {
+  git,
+  hasCommit,
+  parseWorktrees,
+  real,
+  worktreeChanges,
+  type GitResult,
+  type WorktreeInfo,
+} from "./worktree";
 
 // Where docket-created checkouts for one repo live. Per-repo, so equal branch
 // names in different repos never collide.
@@ -29,34 +35,14 @@ export type CheckoutResult =
       // the one path that creates the branch (`worktree add -b`) — that ref
       // is docket's to delete at cleanup, wherever later runs end up
       ownsBranch?: boolean;
-      // the head a freshly created copy stands at
-      created?: string;
-      // set when path is docket's copy instead of the user's checkout: the PR
-      // head it stands for, and why the user's was passed over
-      fallback?: { base: string; reason: string };
+      // set when path is docket's copy instead of the user's checkout: why
+      // the user's was passed over
+      fallback?: { reason: string };
       // used in place with changes only under the ignored paths: the run must
       // commit what it changed, never everything it finds
       noise?: true;
     }
   | { ok: false; reason: string };
-
-interface GitResult {
-  ok: boolean;
-  out: string;
-  err: string;
-}
-
-function git(cwd: string, args: string[]): GitResult {
-  const p = Bun.spawnSync(["git", "-C", cwd, ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return {
-    ok: p.exitCode === 0,
-    out: p.stdout.toString().trim(),
-    err: p.stderr.toString().trim(),
-  };
-}
 
 type Fail = { ok: false; reason: string };
 
@@ -82,10 +68,6 @@ function compare(
   const [missing = 0, ahead = 0] = r.out.split(/\s+/).map(Number);
   return { missing, ahead };
 }
-
-// tmpdirs and home directories are routinely symlinked (macOS /tmp) while git
-// reports real paths — compare like with like.
-const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p);
 
 const under = (path: string, dir: string): boolean => {
   const d = real(dir);
@@ -113,7 +95,7 @@ function fallbackWorktree(
     ok: true,
     path: real(path),
     owned: true,
-    fallback: { base: headSha, reason },
+    fallback: { reason },
   });
 
   const leftover = worktrees.find((w) => real(w.path) === real(path));
@@ -151,11 +133,6 @@ function fallbackWorktree(
   return done();
 }
 
-const headAt = (wt: string): string | undefined => {
-  const r = git(wt, ["rev-parse", "HEAD"]);
-  return r.ok ? r.out : undefined;
-};
-
 function liveWorktrees(clone: string): WorktreeInfo[] | Fail {
   const list = git(clone, ["worktree", "list", "--porcelain"]);
   return list.ok
@@ -170,7 +147,7 @@ function ensureCommit(
   branch: string,
   sha: string,
 ): Fail | undefined {
-  if (git(cwd, ["cat-file", "-e", `${sha}^{commit}`]).ok) return undefined;
+  if (hasCommit(cwd, sha)) return undefined;
   const fetch = git(clone, ["fetch", "origin", branch]);
   return fetch.ok ? undefined : fail("git fetch", fetch);
 }
@@ -215,7 +192,7 @@ export function resolveCheckout(
 
   if (found) {
     const path = found.path;
-    const v = inspectWorktree(path, ignore);
+    const v = worktreeChanges(path, ignore);
     if ("error" in v) return { ok: false, reason: `git: ${v.error}` };
     if (v.changes.length) return fallback(`checkout dirty: ${path}`);
 
@@ -234,12 +211,11 @@ export function resolveCheckout(
       const ff = git(path, ["merge", "--ff-only", headSha]);
       if (!ff.ok) return fail("git merge --ff-only", ff);
     }
-    const noisy = !!git(path, ["status", "--porcelain"]).out;
     return {
       ok: true,
       path,
       owned: under(path, checkoutsDir),
-      ...(noisy ? { noise: true as const } : {}),
+      ...(v.noise ? { noise: true as const } : {}),
     };
   }
 
@@ -268,7 +244,6 @@ export function resolveCheckout(
     path: real(path),
     owned: true,
     ownsBranch: true,
-    created: headAt(path),
   };
 }
 
@@ -276,9 +251,9 @@ export type VisitResult =
   | {
       ok: true;
       path: string;
-      // set when this call made the worktree: the head it stands at, and
-      // whether its branch is docket's to delete
-      created?: { base?: string; ownsBranch: boolean };
+      // set when this call made the worktree: whether its branch is docket's
+      // to delete
+      created?: { ownsBranch: boolean };
     }
   | { ok: false; reason: string };
 
@@ -318,7 +293,7 @@ export function visitCheckout(
     return {
       ok: true,
       path: real(path),
-      created: { base: headAt(path), ownsBranch: false },
+      created: { ownsBranch: false },
     };
   }
 
@@ -329,6 +304,6 @@ export function visitCheckout(
   return {
     ok: true,
     path: real(path),
-    created: { base: headAt(path), ownsBranch: true },
+    created: { ownsBranch: true },
   };
 }
