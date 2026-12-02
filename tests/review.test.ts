@@ -215,6 +215,34 @@ test("review + retry command family", async () => {
   expect(sb.run(["retry", "nope/nope#1"]).code).not.toBe(0);
 });
 
+test("a retried review keeps the row's own record and drops only the last run's", async () => {
+  const sb = makeSandbox();
+  sb.writeState({
+    "testorg/demo#60": {
+      status: "failed",
+      name: "the auth rewrite",
+      title: "Old title",
+      url: "u",
+      flags: ["re-requested"],
+      review_at: "2026-07-01T00:00:00Z",
+      pr_updated_at: "2026-07-02T00:00:00Z",
+      error: "claude exited 1",
+      session_id: "old-session",
+      denials: [],
+      updated_at: "2026-07-02T00:00:00Z",
+    },
+  });
+  expect(sb.run(["retry", "testorg/demo#60"]).code).toBe(0);
+  const e = await sb.waitEntry("testorg/demo#60", (x) => x.status === "ready");
+  expect(e.name).toBe("the auth rewrite");
+  expect(e.flags).toEqual(["re-requested"]);
+  expect(e.review_at).toBe("2026-07-01T00:00:00Z");
+  expect(e.pr_updated_at).toBe("2026-07-02T00:00:00Z");
+  expect(e.error).toBeUndefined();
+  expect(e.denials).toBeUndefined();
+  expect(e.session_id).toBe("sess-1234");
+});
+
 test("extra_allowed_tools land in claude's --allowedTools after the baseline", async () => {
   const sb = makeSandbox();
   sb.writeConfig({

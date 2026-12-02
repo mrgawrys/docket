@@ -281,7 +281,8 @@ export async function startReview(
     return "already-running";
   }
 
-  updateEntry(statePath, key, () => ({
+  updateEntry(statePath, key, (e) => ({
+    ...withoutRun(e),
     status: "reviewing",
     title,
     url,
@@ -291,6 +292,23 @@ export async function startReview(
   }));
 
   return spawnRunner(ctx, key);
+}
+
+// An entry minus what one run left behind, so the next run starts clean while
+// the PR's own record (name, flags, cursor, checkouts) carries over. denials
+// and note belong to the run: kept, a clean run would inherit the last one's.
+function withoutRun(e: Entry | undefined): Partial<Entry> {
+  if (!e) return {};
+  const {
+    error: _error,
+    pid: _pid,
+    session_id: _sid,
+    summary: _summary,
+    denials: _denials,
+    note: _note,
+    ...rest
+  } = e;
+  return rest;
 }
 
 // Detach a `docket exec <key>` runner for an entry already marked reviewing.
@@ -473,26 +491,6 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
 
   const url = entry.url ?? "";
   const Label = plan.label[0]!.toUpperCase() + plan.label.slice(1);
-  // Review entries are rewritten wholesale, as they always were. Mine entries
-  // carry fields the run must not lose (branch, checkout_path, review_at,
-  // reviewer, worktrees, flags) — for them, keep everything but the run's own
-  // leftovers. denials belong to the finished run: kept here, a clean run
-  // would inherit the last run's denial list. note is the same — it was
-  // written for this run, and a review entry already loses it by being
-  // rewritten wholesale. summary is what the agent reported mid-run.
-  const carry = (e: Entry | undefined): Partial<Entry> => {
-    if (entryKind(key) !== "mine" || !e) return {};
-    const {
-      error: _error,
-      pid: _pid,
-      session_id: _sid,
-      summary: _summary,
-      denials: _denials,
-      note: _note,
-      ...rest
-    } = e;
-    return rest;
-  };
   const outcome = sessionId
     ? { status: "ready" as const, session_id: sessionId }
     : {
@@ -500,13 +498,14 @@ export async function execReview(ctx: Ctx, key: string): Promise<number> {
         error: "claude run failed, see docket.log",
       };
   updateEntry(statePath, key, (e) => ({
-    ...carry(e),
+    ...withoutRun(e),
     ...outcome,
     title,
     url,
     local_path: localPath,
     updated_at: timestamp(),
     ...(worktrees.length ? { worktrees } : {}),
+    // what the agent reported mid-run
     ...(e?.summary ? { summary: e.summary } : {}),
     ...(denials ? { denials } : {}),
   }));
