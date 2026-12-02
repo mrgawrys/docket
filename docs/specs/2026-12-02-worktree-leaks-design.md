@@ -116,9 +116,11 @@ no longer the deciding test.
 
 **User's worktree at merge/close** (new, in `cleanupEntry`, mine entries
 only). The target is `checkout_path` when it is not in `worktrees[]`, exists,
-and is a linked worktree of the clone, not its main working tree. If
-the check finds nothing to lose, docket runs `git worktree remove --force`,
-then `git branch -D <branch>` on success. Otherwise it is kept.
+is a linked worktree of the clone, not its main working tree, and still has
+the entry's branch checked out. A worktree the user has switched to another
+branch, or detached, is no longer the PR's: skipped, no to-do. If the check
+finds nothing to lose, docket runs `git worktree remove --force`, then
+`git branch -D <entry.branch>` on success. Otherwise it is kept.
 
 **Kept → to-do.** `cleanupEntry` already returns what it kept; `retire` and
 the dismiss path turn each kept worktree into a to-do instead of a
@@ -129,17 +131,27 @@ kept /…/checkouts/Recruitee-tellent-ai/record-model-calls — 3 commits never
 landed; cherry-pick or drop them. Tick to remove the worktree.
 ```
 
-`Todo` gains `worktree?: string` and a new source `"cleanup"`. An entry with
-open to-dos retires as `finished` (existing behavior), so it stays visible.
-`tickTodo` on a to-do carrying `worktree` removes that worktree
-(`worktree remove --force` from the entry's clone) before marking it done;
-unticking does nothing to disk. If removal fails, the to-do stays open and
-the status line says why.
+When ticking will also delete a branch, the text says "Tick to remove the
+worktree and its branch." A worktree git could not inspect says "Remove it by
+hand, then tick." — ticking once the path is gone just marks it done.
+
+`Todo` gains `worktree?: string`, `branch?: string` and a new source
+`"cleanup"`. An entry with open to-dos retires as `finished` (existing
+behavior), so it stays visible. `tickTodo` on a to-do carrying `worktree`
+removes that worktree (`worktree remove --force` from the entry's clone),
+and its `branch` while the worktree still has it checked out, before marking
+it done; unticking does nothing to disk. If removal fails, the to-do stays
+open and the status line says why. The TUI's background tick only ever
+ticks — a repeated press never reopens the to-do.
+
+Dismissing never drops an open worktree to-do: the entry stays `finished`
+and the status line says so.
 
 ## Error handling
 
 - Inspection or fetch fails → keep and to-do; the to-do text names the error.
 - Removal fails → logged as today (`could not remove worktree`), kept, to-do.
+- `branch -D` fails → logged (`could not delete branch`); the worktree is gone.
 - A `checkout_path` that is the clone itself, gone, or not a worktree → skipped
   silently. Nothing to clean.
 
