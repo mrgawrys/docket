@@ -10,14 +10,13 @@ import {
 } from "./config";
 import { isAllowed, isWriteShaped, type DenialGroup } from "./denials";
 import { handoffPrompt } from "./handoff";
-import { cleanupEntry, type Ctx, type Kept } from "./reviewer";
+import type { Ctx } from "./reviewer";
 import {
   bareKey,
   isLiveReview,
   loadState,
   normalizeKey,
   pendingEntries,
-  setStatus,
   splitKey,
   type Entry,
   type EntryKind,
@@ -204,25 +203,8 @@ export function buildHandoff(
   };
 }
 
-// Both of these are driven from the TUI, where console output is displaced
-// above the frame — so they report by returning, and the caller decides
-// whether that lands in a status line or on stdout.
-export function dismissKey(ctx: Ctx, key: string): string {
-  setStatus(ctx.paths.statePath, key, "done");
-  const kept = cleanupEntry(ctx, key, "DISMISS");
-  const pathsWith = (reason: Kept["reason"]) =>
-    kept.filter((k) => k.reason === reason).map((k) => k.path);
-  const held = pathsWith("has-commits");
-  const failed = pathsWith("failed");
-  const notes = [
-    ...(held.length ? [`kept ${held.join(", ")} (has commits)`] : []),
-    ...(failed.length ? [`could not remove ${failed.join(", ")}`] : []),
-  ];
-  return notes.length
-    ? `dismissed ${key} — ${notes.join("; ")}`
-    : `dismissed ${key}`;
-}
-
+// Driven from the TUI, where console output is displaced above the frame — so
+// it reports by returning, and the caller decides where that lands.
 export function killEntry(
   ctx: Ctx,
   key: string,

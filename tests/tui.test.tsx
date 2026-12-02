@@ -77,6 +77,10 @@ function mount(
       if (real) setStatus(p.statePath, k, "done");
       return { code: 0, message: `dismissed ${k}` };
     },
+    finish: async (k) => {
+      calls.push(`finish:${k}`);
+      return { code: 0, message: `${k}: all done` };
+    },
     kill: (k) => {
       calls.push(`kill:${k}`);
       return `${k}: killed`;
@@ -149,6 +153,32 @@ test("K stops the highlighted row's agent, not its neighbour's", async () => {
   ui.stdin.write("K");
   await Bun.sleep(20);
   expect(ui.calls).toEqual(["stopAgent:acme/two#2"]);
+  ui.unmount();
+});
+
+test("ticking a finished row's last to-do ends that row, not its neighbour", async () => {
+  const todo = [{ text: "deploy", source: "manual" as const }];
+  const ui = mount({
+    "mine:acme/one#1": entry({
+      status: "finished",
+      todos: todo,
+      updated_at: "2026-01-02T00:00:00Z",
+    }),
+    "mine:acme/two#2": entry({
+      status: "finished",
+      todos: todo,
+      updated_at: "2026-01-01T00:00:00Z",
+    }),
+  });
+  ui.stdin.write("\t");
+  await Bun.sleep(20);
+  ui.stdin.write("\t");
+  await Bun.sleep(20);
+  ui.stdin.write("j");
+  await Bun.sleep(20);
+  ui.stdin.write("1");
+  await Bun.sleep(20);
+  expect(ui.calls).toEqual(["finish:mine:acme/two#2"]);
   ui.unmount();
 });
 

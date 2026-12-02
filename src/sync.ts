@@ -14,10 +14,10 @@ import {
   type Todo,
 } from "./hooks";
 import { retireAgent } from "./agents";
+import { endRow, finishClosing, heldPaths } from "./ending";
 import { feedbackNotification, notify } from "./notify";
 import { prepareCheckout, shouldAutoRun } from "./receive";
 import {
-  cleanupEntry,
   skipBlocked,
   spawnRunner,
   type Ctx,
@@ -28,7 +28,6 @@ import {
   bareKey,
   entryKind,
   loadState,
-  markDone,
   markReviewed,
   patchEntry,
   recordActivity,
@@ -355,35 +354,36 @@ async function fireMerged(
   return true;
 }
 
-// The PR is over: mark the entry done — or finished, while to-dos remain —
-// and retire what the review left on disk. A copy kept for its commits is the one thing the user must hear about
-// now — the entry is about to leave every list they look at.
+// The PR is over. With to-dos left a merged row moves to finished and keeps
+// its worktree and agent; otherwise the row ends. A copy kept for its commits
+// is the one thing the user must hear about now — the entry is about to leave
+// every list they look at.
 async function retire(
   ctx: Ctx,
   key: string,
   reason: "merged" | "closed",
 ): Promise<void> {
-  const e = loadState(ctx.paths.statePath)[key];
-  if (e && reason === "merged" && openTodos(e).length)
-    patchEntry(ctx.paths.statePath, key, {
-      status: "finished",
-      done_reason: reason,
-    });
-  else markDone(ctx.paths.statePath, key, reason);
-  await retireAgent(ctx, key);
-  const held = cleanupEntry(ctx, key, "SYNC")
-    .filter((k) => k.reason === "has-commits")
-    .map((k) => k.path);
-  ctx.log(
-    `SYNC ${key}: PR ${reason} — marked ${loadState(ctx.paths.statePath)[key]?.status ?? "done"}`,
-  );
+  const { statePath } = ctx.paths;
+  const e = loadState(statePath)[key];
+  ctx.counters.synced++;
+  if (e && reason === "merged" && openTodos(e).length) {
+    patchEntry(statePath, key, { status: "finished", done_reason: reason });
+    ctx.log(`SYNC ${key}: PR ${reason} — marked finished`);
+    return;
+  }
+  const r = await endRow(ctx, key, reason);
+  if (r.kind !== "ended") {
+    ctx.log(`SYNC ${key}: PR ${reason} — closing once its agent stops`);
+    return;
+  }
+  ctx.log(`SYNC ${key}: PR ${reason} — marked done`);
+  const held = heldPaths(r.kept);
   if (held.length)
     await notify(
       ctx.cfg,
       `docket: ${bareKey(key)} ${reason}`,
       `kept ${held.join(", ")} — it has commits to cherry-pick`,
     );
-  ctx.counters.synced++;
 }
 
 export async function reconcile(
@@ -391,11 +391,14 @@ export async function reconcile(
   trigger: TriggerReceive = triggerReceive,
 ): Promise<void> {
   const { statePath } = ctx.paths;
+  // First, and without GitHub: it only asks claude whether agents still work.
+  await finishClosing(ctx);
   const active = Object.entries(loadState(statePath)).filter(
     ([, e]) =>
       e.status !== "done" &&
       e.status !== "reviewing" &&
-      e.status !== "finished",
+      e.status !== "finished" &&
+      !e.closing,
   );
   if (active.length === 0) return;
 

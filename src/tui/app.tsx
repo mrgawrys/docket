@@ -85,9 +85,11 @@ export interface TuiActions {
   // holds the branch — so a PR with nothing to receive yet still has a shell,
   // a diff and a claude to walk into.
   visit(key: string): Promise<{ path: string } | { reason: string }>;
-  // Marks the entry done before its first await, so a reload right after the
-  // call drops the row; the worktree removal finishes in the background.
+  // Both end the row. One without an agent is marked done before the first
+  // await, so a reload right after the call drops it; the worktree removal
+  // finishes in the background. One with an agent may stay, closing.
   dismiss(key: string): Promise<ActionResult>;
+  finish(key: string): Promise<ActionResult>;
   // Returns what to tell the user: its own output goes to the console, which
   // Ink displaces above the frame where nobody is looking.
   kill(key: string): string;
@@ -554,21 +556,22 @@ export function App({
   };
 
   const dismiss = (key: string) => {
-    run(`dismissing ${key}`, () => actions.dismiss(key));
+    run(`dismissing ${key}`, () => actions.dismiss(key).finally(relistAgents));
     reload();
   };
 
-  const stopRowAgent = (key: string) =>
-    actions.stopAgent(key).finally(relistAgents);
-
   const stopAgent = (key: string) =>
-    run(`stopping ${key}'s agent`, () => stopRowAgent(key));
+    run(`stopping ${key}'s agent`, () =>
+      actions.stopAgent(key).finally(relistAgents),
+    );
 
-  // The last to-do ends the row's life, and its follow-ups agent with it.
   const tick = (row: Row, i: number) => {
     const { message, ended } = tickTodo(paths.statePath, row.key, i);
-    setStatus(message);
-    if (ended && row.entry.agent_session) void stopRowAgent(row.key);
+    if (ended)
+      run(`finishing ${row.key}`, () =>
+        actions.finish(row.key).finally(relistAgents),
+      );
+    else setStatus(message);
     reload();
   };
 

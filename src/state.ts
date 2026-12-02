@@ -31,6 +31,7 @@ export type Status =
 export type EntryKind = "review" | "mine";
 // What a TUI tab lists: an entry kind, or merged mine entries with to-dos left.
 export type View = EntryKind | "finished";
+export type EndReason = "dismissed" | "merged" | "closed" | "finished";
 
 export interface Entry {
   status: Status;
@@ -44,6 +45,9 @@ export interface Entry {
   // the live `docket attach` on it (a dead pid means nobody is attached).
   agent_session?: string;
   agent_attach_pid?: number;
+  // The row's life is over but its agent was busy: the poll cycle finishes
+  // the ending (worktree cleanup, done) once the agent stops.
+  closing?: { reason: EndReason };
   pid?: number;
   error?: string;
   flags?: string[];

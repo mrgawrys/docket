@@ -85,6 +85,10 @@ export async function renderFrames(
         calls.push(`dismiss:${k}`);
         return { code: 0, message: `dismissed ${k}` };
       },
+      finish: async (k) => {
+        calls.push(`finish:${k}`);
+        return { code: 0, message: `${k}: all done` };
+      },
       kill: (k) => {
         calls.push(`kill:${k}`);
         return `${k}: killed`;

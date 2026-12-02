@@ -236,7 +236,7 @@ test("sync: opened fires once for a new entry, never for one tracked before hook
   expect(Bun.file(calls).size).toBe(2); // one "x\n"
 });
 
-test("tickTodo: toggles one to-do; ticking the last open one retires the entry", () => {
+test("tickTodo: toggles one to-do; the last one ticked reports the end but leaves the row to the caller", () => {
   const sb = makeSandbox();
   sb.writeState({
     [KEY]: {
@@ -262,7 +262,7 @@ test("tickTodo: toggles one to-do; ticking the last open one retires the entry",
     message: `${KEY}: all done`,
     ended: true,
   });
-  expect(sb.state()[KEY].status).toBe("done");
+  expect(sb.state()[KEY].status).toBe("finished");
   expect(tickTodo(sb.statePath, KEY, 5)).toEqual({
     message: `${KEY}: no to-do 6`,
     ended: false,

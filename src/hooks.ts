@@ -205,7 +205,8 @@ export function addTodo(statePath: string, key: string, text: string): string {
   return `added: ${text}`;
 }
 
-// Tick or untick to-do i (0-based); the last one ticked retires the entry.
+// Tick or untick to-do i (0-based). `ended`: the last one is ticked, and the
+// caller ends the row — that may stop an agent, so it is not done here.
 export function tickTodo(
   statePath: string,
   key: string,
@@ -217,10 +218,7 @@ export function tickTodo(
     return { message: `${key}: no to-do ${i + 1}`, ended: false };
   const todos = toggleTodo(e.todos!, i);
   const left = todos.filter((t) => !t.done).length;
-  patchEntry(statePath, key, {
-    todos,
-    ...(left === 0 ? { status: "done" as const } : {}),
-  });
+  patchEntry(statePath, key, { todos });
   if (left === 0) return { message: `${key}: all done`, ended: true };
   return {
     message: `${todo.done ? "reopened" : "done"}: ${todo.text}`,

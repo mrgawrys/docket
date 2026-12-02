@@ -7,9 +7,10 @@ import { makeFeed, runLogged } from "./activity";
 import { makeLogger, type Echo } from "./log";
 import { selfArgs } from "./proc";
 import { acquireLock } from "./lock";
-import { dismissKey, killEntry } from "./list";
+import { killEntry } from "./list";
 import { attachCommand } from "./attach";
 import { agentsCli, listAgents, retireAgent } from "./agents";
+import { dismissKey, endMessage, endRow } from "./ending";
 import { pollCycle } from "./poll";
 import {
   execReview,
@@ -417,8 +418,20 @@ const dismiss: Command = (args) =>
       console.error(`unknown key: ${key}`);
       return 1;
     }
-    await retireAgent(ctx, key);
-    console.log(dismissKey(ctx, key));
+    console.log(await dismissKey(ctx, key));
+    return 0;
+  });
+
+// internal: the TUI's last to-do ticked on a finished row.
+const finish: Command = (args) =>
+  withCtx(async (ctx) => {
+    const key = args[0];
+    if (!key) {
+      console.error("usage: docket finish KEY");
+      return 1;
+    }
+    const r = await endRow(ctx, key, "finished");
+    console.log(endMessage(`${key}: all done`, r));
     return 0;
   });
 
@@ -430,7 +443,8 @@ const STOP_AGENT_MESSAGE = {
     "couldn't reach claude — forgot the agent, it may still be running",
 } as const;
 
-// internal: K on a row with an agent. The user asked, so a busy one stops too.
+// internal: K on a row with an agent. The user asked, so a busy one stops too,
+// and a closing row ends.
 const stopAgent: Command = (args) =>
   withCtx(async (ctx) => {
     const key = args[0];
@@ -439,7 +453,11 @@ const stopAgent: Command = (args) =>
       return 1;
     }
     const r = await retireAgent(ctx, key, { force: true });
-    console.log(`${key}: ${STOP_AGENT_MESSAGE[r]}`);
+    const head = `${key}: ${STOP_AGENT_MESSAGE[r]}`;
+    const closing = loadState(ctx.paths.statePath)[key]?.closing;
+    console.log(
+      closing ? endMessage(head, await endRow(ctx, key, closing.reason)) : head,
+    );
     return 0;
   });
 
@@ -495,6 +513,7 @@ const commands: Record<string, Command> = {
   exec,
   attach,
   "stop-agent": stopAgent,
+  finish,
   sync,
   poll,
   dismiss,
@@ -509,6 +528,14 @@ const commands: Record<string, Command> = {
   on,
   off,
 };
+
+// The row leaves the TUI's list at once — unless it has an agent, which may
+// keep the row closing; then the verb decides.
+function preEnd(ctx: Ctx, key: string): void {
+  const e = loadState(ctx.paths.statePath)[key];
+  if (e && !e.agent_session && e.agent_attach_pid === undefined)
+    setStatus(ctx.paths.statePath, key, "done");
+}
 
 async function main(): Promise<number> {
   const [cmd, ...rest] = Bun.argv.slice(2);
@@ -573,8 +600,12 @@ async function main(): Promise<number> {
               return r.ok ? { path: r.path } : { reason: r.reason };
             },
             dismiss: (key) => {
-              setStatus(ctx.paths.statePath, key, "done");
+              preEnd(ctx, key);
               return dismissing(() => verbJob("dismiss", key));
+            },
+            finish: (key) => {
+              preEnd(ctx, key);
+              return dismissing(() => verbJob("finish", key));
             },
             kill: (key) => killEntry(ctx, key).message,
             agents: () => listAgents(agentsCli(ctx)),
