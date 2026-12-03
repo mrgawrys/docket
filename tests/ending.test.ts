@@ -261,6 +261,8 @@ test("K on a closing row keeps waiting when claude can't be reached", () => {
     CLAUDE_AGENTS_FAIL: "1",
   });
   expect(r.code).toBe(0);
+  expect(r.out).toContain("still waiting on its agent");
+  expect(r.out).not.toContain("forgot");
   expect(s.entry()).toMatchObject({
     agent_session: "bg",
     closing: { reason: "dismissed" },

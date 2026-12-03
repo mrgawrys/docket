@@ -200,7 +200,7 @@ export async function retireAgent(
     const agents = await listAgents(cli);
     if (agents === "unavailable") {
       ctx.log(
-        `AGENT ${key}: couldn't reach claude — forgot ${e.agent_session}`,
+        `AGENT ${key}: couldn't reach claude — ${e.closing ? "still waiting on" : "forgot"} ${e.agent_session}`,
       );
       result = "unavailable";
     }

@@ -55,9 +55,7 @@ const LOG_TAG: Record<EndReason, string> = {
   finished: "FINISH",
 };
 
-// The one end of a row's life. A busy agent, or a user attached to it, keeps
-// the row and its worktree until a later poll cycle finds the agent idle.
-// `agents`: a listing the caller already holds.
+// A busy or attached agent keeps the row and its worktree: the row is closing.
 export async function endRow(
   ctx: Ctx,
   key: string,

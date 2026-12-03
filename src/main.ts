@@ -443,6 +443,9 @@ const STOP_AGENT_MESSAGE = {
     "couldn't reach claude — forgot the agent, it may still be running",
 } as const;
 
+const STILL_CLOSING_MESSAGE =
+  "couldn't reach claude — still waiting on its agent, the row stays closing";
+
 // internal: K on a row with an agent. The user asked, so a busy one stops too,
 // and a closing row ends.
 const stopAgent: Command = (args) =>
@@ -460,12 +463,14 @@ const stopAgent: Command = (args) =>
       return 0;
     }
     const r = await retireAgent(ctx, key, { force: true });
-    const head = `${key}: ${STOP_AGENT_MESSAGE[r]}`;
     const closing = loadState(ctx.paths.statePath)[key]?.closing;
+    if (closing && r === "unavailable") {
+      console.log(`${key}: ${STILL_CLOSING_MESSAGE}`);
+      return 0;
+    }
+    const head = `${key}: ${STOP_AGENT_MESSAGE[r]}`;
     console.log(
-      closing && r !== "unavailable"
-        ? endMessage(head, await endRow(ctx, key, closing.reason))
-        : head,
+      closing ? endMessage(head, await endRow(ctx, key, closing.reason)) : head,
     );
     return 0;
   });
@@ -618,7 +623,7 @@ async function main(): Promise<number> {
             },
             kill: (key) => killEntry(ctx, key).message,
             agents: () => listAgents(agentsCli(ctx)),
-            stopAgent: (key) => verbJob("stop-agent", key),
+            stopAgent: (key) => dismissing(() => verbJob("stop-agent", key)),
           },
           feed,
         ),
