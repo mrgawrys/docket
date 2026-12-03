@@ -34,19 +34,28 @@ export const TERMINAL_RESET =
 
 // tmux sends Ctrl+C as 0x03; with claude's kitty keyboard protocol on, zellij
 // sends ESC[99;5u, optionally with a :<event> suffix — and on a non-Latin
-// layout, with alternate keys reported, ESC[<layout key>::99;5u.
-const CTRL_C = /\x03|\x1b\[(?:99|\d+::99)(?::\d+)?;5(?::\d+)?u/;
+// layout, with alternate keys reported, ESC[<layout key>::99;5u. xterm's
+// modifyOtherKeys sends ESC[27;5;99~.
+const CTRL_C =
+  /\x03|\x1b\[(?:(?:99|\d+::99)(?::\d+)?;(\d+)(?::\d+)?u|27;(\d+);99~)/g;
+
+// Caps Lock and Num Lock ride along in the modifier field.
+const LOCK_BITS = 64 | 128;
+const CTRL_BIT = 4;
 
 export function isCtrlC(chunk: string): number {
-  return chunk.search(CTRL_C);
+  for (const m of chunk.matchAll(CTRL_C)) {
+    const mods = m[1] ?? m[2];
+    if (mods === undefined || ((Number(mods) - 1) & ~LOCK_BITS) === CTRL_BIT)
+      return m.index;
+  }
+  return -1;
 }
 
 const PARTIAL_CTRL_C = /\x1b(?:\[[\d:;]*)?$/;
 
-// One read's worth of input, with what an earlier read held back prepended:
-// what to forward, whether to leave, and a tail that may be the start of a
-// Ctrl+C split across reads (forward it if nothing follows soon — a lone Esc
-// is the user interrupting the agent).
+// hold: a tail that may start a Ctrl+C split across reads — a lone Esc must
+// still reach the agent, so the caller forwards it if nothing follows.
 export function splitInput(input: string): {
   forward: string;
   leave: boolean;

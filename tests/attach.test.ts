@@ -32,6 +32,30 @@ test("splitInput: an alternate-key Ctrl+C split across reads still leaves", () =
   expect(splitInput(`${first.hold}99;5u`).leave).toBe(true);
 });
 
+test("isCtrlC: Caps Lock or Num Lock held does not hide a Ctrl+C", () => {
+  expect(isCtrlC("\x1b[99;69u")).toBe(0);
+  expect(isCtrlC("\x1b[99;133u")).toBe(0);
+  expect(isCtrlC("ab\x1b[99;197:1u")).toBe(2);
+  expect(isCtrlC("\x1b[99;70u")).toBe(-1);
+});
+
+test("isCtrlC: xterm's modifyOtherKeys form is a Ctrl+C", () => {
+  expect(isCtrlC("\x1b[27;5;99~")).toBe(0);
+  expect(isCtrlC("x\x1b[27;69;99~")).toBe(1);
+  expect(isCtrlC("\x1b[27;6;99~")).toBe(-1);
+  expect(isCtrlC("\x1b[27;5;100~")).toBe(-1);
+});
+
+test("isCtrlC: a near-miss ahead of a real Ctrl+C does not hide it", () => {
+  expect(isCtrlC("\x1b[99;6u\x1b[99;5u")).toBe(7);
+});
+
+test("splitInput: a modifyOtherKeys Ctrl+C split across reads still leaves", () => {
+  const first = splitInput("ab\x1b[27;5;");
+  expect(first).toEqual({ forward: "ab", leave: false, hold: "\x1b[27;5;" });
+  expect(splitInput(`${first.hold}99~`).leave).toBe(true);
+});
+
 test("isCtrlC: near-misses are not a Ctrl+C", () => {
   expect(isCtrlC("\x1b[99;6u")).toBe(-1);
   expect(isCtrlC("c")).toBe(-1);
