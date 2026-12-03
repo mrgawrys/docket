@@ -1069,9 +1069,7 @@ const sameViews = (
   b: Map<string, AgentView>,
 ): boolean => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 
-// Each row's background agent, by its session id. Listed on mount — which
-// every hand-off remounts — whenever the rows' session ids change, then every
-// few seconds while one is busy; never while no row has a session.
+// Polls only while an agent is busy; a hand-off remounts, which lists again.
 function useAgentViews(
   agentIds: string,
   list: () => Promise<Agent[] | "unavailable">,
@@ -1097,13 +1095,12 @@ function useAgentViews(
     inFlight.current = true;
     list()
       .then((agents) => {
-        if (!mounted.current) return;
+        if (!mounted.current || agents === "unavailable") return;
         const m = new Map<string, AgentView>();
-        if (agents !== "unavailable")
-          for (const a of agents) {
-            const v = viewOf(a);
-            if (v) m.set(a.sessionId, v);
-          }
+        for (const a of agents) {
+          const v = viewOf(a);
+          if (v) m.set(a.sessionId, v);
+        }
         setViews((prev) => (sameViews(prev, m) ? prev : m));
       })
       .catch(() => {})
